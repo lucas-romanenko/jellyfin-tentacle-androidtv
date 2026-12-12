@@ -14,6 +14,8 @@ import org.jellyfin.androidtv.ui.home.mediabar.SponsorBlockApi
 import org.jellyfin.androidtv.ui.livetv.getOrNullUnlessCancelled
 import org.jellyfin.androidtv.ui.playback.segment.MediaSegmentRepository
 import org.jellyfin.androidtv.ui.playback.segment.follow
+import org.jellyfin.androidtv.ui.playback.segment.forPlayStart
+import org.jellyfin.androidtv.ui.playback.segment.SKIP_CHOICE_WAIT_MS
 import org.jellyfin.androidtv.data.repository.TentacleRepository
 import org.jellyfin.androidtv.ui.playback.segment.sponsorBlockCategories
 import org.jellyfin.androidtv.ui.playback.segment.sponsorBlockSegmentType
@@ -203,13 +205,15 @@ fun PlaybackController.applyMediaSegments(
 	fragment?.clearSkipOverlay()
 	fragment.lifecycleScope.launch {
 		// The person's Skip intro / Skip credits choice (Tentacle → Subtitles & skipping), asked
-		// alongside the segments so it adds no wait (3 s at most; the device's last one otherwise)
-		val skipChoice = async { runCatching { tentacleRepository.getSkipActions() }.getOrNull() }
+		// alongside the segments. Play start waits for it SKIP_CHOICE_WAIT_MS at most after the
+		// segments (#255): a slower answer is followed when it comes, for the next play, and this
+		// one keeps the device's last choice (kept current by the "watch" push).
+		val skipChoice = async { runCatching { tentacleRepository.getSkipChoice() }.getOrNull() }
 		// A cancelled request (the player closed meanwhile) ends here instead of starting playback
 		val mediaSegments = runCatching {
 			mediaSegmentRepository.getSegmentsForItem(item)
 		}.getOrNullUnlessCancelled().orEmpty()
-		mediaSegmentRepository.follow(skipChoice.await())
+		mediaSegmentRepository.follow(skipChoice.forPlayStart(SKIP_CHOICE_WAIT_MS) { mediaSegmentRepository.follow(it) })
 
 		for (mediaSegment in mediaSegments) {
 			val action = mediaSegmentRepository.getMediaSegmentAction(mediaSegment)

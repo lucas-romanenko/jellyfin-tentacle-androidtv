@@ -354,6 +354,12 @@ class UserPreferences(context: Context) : SharedPreferenceStore(
 		)
 
 		/**
+		 * The segment actions last taken from Tentacle's skip choice (#255): a device value equal to
+		 * these was followed, not set by hand, so the household's starting point may change it.
+		 */
+		var mediaSegmentFollowed = stringPreference("media_segment_followed", "")
+
+		/**
 		 * Preferred behavior for player aspect ratio (zoom mode).
 		 */
 		var playerZoomMode = enumPreference("player_zoom_mode", ZoomMode.FIT)

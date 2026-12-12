@@ -1423,12 +1423,12 @@ class TentacleRepository(
 	 * The person's Skip intro / Skip credits choice from Tentacle (`/TentacleSubs/Prefs`), as this
 	 * app's segment actions; null when it can't say (then the device's own setting stays).
 	 */
-	suspend fun getSkipActions(): Map<org.jellyfin.sdk.model.api.MediaSegmentType, org.jellyfin.androidtv.ui.playback.segment.MediaSegmentAction>? =
+	suspend fun getSkipChoice(): org.jellyfin.androidtv.ui.playback.segment.TentacleSkipChoice? =
 		withContext(Dispatchers.IO) {
 			try {
 				statusClient.newCall(Request.Builder().url(buildUrl("/TentacleSubs/Prefs")).get().build()).execute().use { response ->
 					if (!response.isSuccessful) null
-					else org.jellyfin.androidtv.ui.playback.segment.tentacleSkipActions(response.body?.string())
+					else org.jellyfin.androidtv.ui.playback.segment.tentacleSkipChoice(response.body?.string())
 				}
 			} catch (e: Exception) {
 				Timber.d(e, "Skip choice unavailable")

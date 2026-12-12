@@ -222,7 +222,7 @@ class SocketHandler(
 						if ("status" in topics) StatusChanges.changed()
 						// The person changed Skip intro / Skip credits in Tentacle: this device follows at once
 						if ("watch" in topics) coroutineScope.launch {
-							mediaSegmentRepository.follow(tentacleRepository.getSkipActions())
+							mediaSegmentRepository.follow(tentacleRepository.getSkipChoice())
 						}
 					}
 				} catch (e: CancellationException) {

@@ -48,6 +48,10 @@ interface MediaSegmentRepository {
 	fun getDefaultSegmentTypeAction(type: MediaSegmentType): MediaSegmentAction
 	fun setDefaultSegmentTypeAction(type: MediaSegmentType, action: MediaSegmentAction)
 
+	/** The action last taken from Tentacle's skip choice for [type]; null when none was ([follow]). */
+	fun getFollowedSegmentTypeAction(type: MediaSegmentType): MediaSegmentAction?
+	fun setFollowedSegmentTypeAction(type: MediaSegmentType, action: MediaSegmentAction)
+
 	suspend fun getSegmentsForItem(item: BaseItemDto): List<MediaSegmentDto>
 	fun getMediaSegmentAction(segment: MediaSegmentDto): MediaSegmentAction
 }
@@ -55,6 +59,16 @@ interface MediaSegmentRepository {
 fun Map<MediaSegmentType, MediaSegmentAction>.toMediaSegmentActionsString() =
 	map { "${it.key.serialName}=${it.value.name}" }
 		.joinToString(",")
+
+fun parseMediaSegmentActions(value: String): Map<MediaSegmentType, MediaSegmentAction> =
+	value.split(",")
+		.mapNotNull {
+			runCatching {
+				val (type, action) = it.split('=', limit = 2)
+				MediaSegmentType.fromName(type) to MediaSegmentAction.valueOf(action)
+			}.getOrNull()
+		}
+		.toMap()
 
 class MediaSegmentRepositoryImpl(
 	private val userPreferences: UserPreferences,
@@ -69,14 +83,7 @@ class MediaSegmentRepositoryImpl(
 	}
 
 	private fun restoreMediaTypeActions() {
-		val restoredMediaTypeActions = userPreferences[UserPreferences.mediaSegmentActions]
-			.split(",")
-			.mapNotNull {
-				runCatching {
-					val (type, action) = it.split('=', limit = 2)
-					MediaSegmentType.fromName(type) to MediaSegmentAction.valueOf(action)
-				}.getOrNull()
-			}
+		val restoredMediaTypeActions = parseMediaSegmentActions(userPreferences[UserPreferences.mediaSegmentActions])
 
 		mediaTypeActions.clear()
 		mediaTypeActions.putAll(restoredMediaTypeActions)
@@ -95,6 +102,15 @@ class MediaSegmentRepositoryImpl(
 		if (!MediaSegmentRepository.SupportedTypes.contains(type)) return
 		mediaTypeActions[type] = action
 		saveMediaTypeActions()
+	}
+
+	override fun getFollowedSegmentTypeAction(type: MediaSegmentType): MediaSegmentAction? =
+		parseMediaSegmentActions(userPreferences[UserPreferences.mediaSegmentFollowed])[type]
+
+	override fun setFollowedSegmentTypeAction(type: MediaSegmentType, action: MediaSegmentAction) {
+		val followed = parseMediaSegmentActions(userPreferences[UserPreferences.mediaSegmentFollowed]).toMutableMap()
+		followed[type] = action
+		userPreferences[UserPreferences.mediaSegmentFollowed] = followed.toMediaSegmentActionsString()
 	}
 
 	override fun getMediaSegmentAction(segment: MediaSegmentDto): MediaSegmentAction {

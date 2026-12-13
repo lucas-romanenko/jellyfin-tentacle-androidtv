@@ -10,6 +10,7 @@ import org.jellyfin.androidtv.auth.repository.SessionRepository;
 import org.jellyfin.androidtv.constant.LiveTvOption;
 import org.jellyfin.androidtv.constant.QueryType;
 import org.jellyfin.androidtv.data.model.ChapterItemInfo;
+import org.jellyfin.androidtv.data.repository.UserViewsRepository;
 import org.jellyfin.androidtv.ui.navigation.Destination;
 import org.jellyfin.androidtv.ui.navigation.Destinations;
 import org.jellyfin.androidtv.ui.navigation.NavigationRepository;
@@ -44,6 +45,7 @@ public class ItemLauncher {
     private final Lazy<MediaManager> mediaManager = KoinJavaComponent.<MediaManager>inject(MediaManager.class);
     private final Lazy<PlaybackLauncher> playbackLauncher = KoinJavaComponent.<PlaybackLauncher>inject(PlaybackLauncher.class);
     private final Lazy<PlaybackHelper> playbackHelper = KoinJavaComponent.<PlaybackHelper>inject(PlaybackHelper.class);
+    private final Lazy<UserViewsRepository> userViewsRepository = KoinJavaComponent.<UserViewsRepository>inject(UserViewsRepository.class);
 
     public void launchUserView(@Nullable final BaseItemDto baseItem) {
         Timber.d("**** Collection type: %s", baseItem.getCollectionType());
@@ -56,6 +58,12 @@ public class ItemLauncher {
     public Destination.Fragment getUserViewDestination(@Nullable final BaseItemDto baseItem) {
         CollectionType collectionType = baseItem == null ? CollectionType.UNKNOWN : baseItem.getCollectionType();
         if (collectionType == null) collectionType = CollectionType.UNKNOWN;
+
+        // A library on Jellyfin's recording folder opens Live TV's Recordings, the page
+        // its Recordings button shows, not a folder browse of the same files.
+        if (baseItem != null && isRecordingFolder(baseItem.getId())) {
+            return Destinations.INSTANCE.getLiveTvRecordings();
+        }
 
         switch (collectionType) {
             case MOVIES:
@@ -70,6 +78,10 @@ public class ItemLauncher {
             default:
                 return Destinations.INSTANCE.libraryBrowser(baseItem);
         }
+    }
+
+    public boolean isRecordingFolder(@Nullable UUID libraryId) {
+        return userViewsRepository.getValue().isRecordingFolder(libraryId);
     }
 
     public void launch(final BaseRowItem rowItem, MutableObjectAdapter<Object> adapter, final Context context) {

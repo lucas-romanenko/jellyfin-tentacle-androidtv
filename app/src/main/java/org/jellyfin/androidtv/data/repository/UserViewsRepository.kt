@@ -4,6 +4,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.filterNotNull
@@ -11,17 +12,29 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.shareIn
+import kotlinx.coroutines.flow.stateIn
 import org.jellyfin.androidtv.auth.repository.SessionRepository
 import org.jellyfin.androidtv.auth.repository.UserRepository
 import org.jellyfin.sdk.api.client.ApiClient
+import org.jellyfin.sdk.api.client.extensions.liveTvApi
 import org.jellyfin.sdk.api.client.extensions.userViewsApi
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.CollectionType
 import timber.log.Timber
+import java.util.UUID
 
 interface UserViewsRepository {
 	val views: Flow<Collection<BaseItemDto>>
 	val allViews: Flow<Collection<BaseItemDto>>
+
+	/**
+	 * The libraries Jellyfin records Live TV into (GET /LiveTv/Recordings/Folders): a
+	 * library on the recording folder is a plain folder library to the server, and
+	 * opening it as one showed a different recordings page than Live TV's own.
+	 */
+	val recordingFolderIds: StateFlow<Set<UUID>>
+
+	fun isRecordingFolder(id: UUID?): Boolean = id != null && id in recordingFolderIds.value
 
 	fun isSupported(collectionType: CollectionType?): Boolean
 	fun allowViewSelection(collectionType: CollectionType?): Boolean
@@ -73,6 +86,20 @@ class UserViewsRepositoryImpl(
 				}
 			}
 		}.flowOn(Dispatchers.IO).shareIn(scope, SharingStarted.Lazily, replay = 1)
+
+	override val recordingFolderIds: StateFlow<Set<UUID>> = sessionChange
+		.flatMapLatest { session ->
+			flow {
+				try {
+					val folders by api.liveTvApi.getRecordingFolders(userId = session.userId)
+					emit(folders.items.map { it.id }.toSet())
+				} catch (err: Exception) {
+					// No Live TV, or the server can't say: every library opens as before.
+					Timber.w(err, "Failed to get the recording folders")
+					emit(emptySet())
+				}
+			}
+		}.flowOn(Dispatchers.IO).stateIn(scope, SharingStarted.Eagerly, emptySet())
 
 	override fun isSupported(collectionType: CollectionType?) = collectionType !in unsupportedCollectionTypes
 	override fun allowViewSelection(collectionType: CollectionType?) = collectionType !in disallowViewSelectionCollectionTypes

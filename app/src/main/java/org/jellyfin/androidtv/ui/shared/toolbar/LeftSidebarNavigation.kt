@@ -576,7 +576,7 @@ private fun CollapsibleSidebarContent(
 												modifier = if (index == 0) Modifier.focusRequester(librariesFocusRequester) else Modifier,
 												onClick = {
 													scope.launch {
-														val destination = when (aggLib.library.collectionType) {
+														val destination = if (itemLauncher.isRecordingFolder(aggLib.library.id)) Destinations.liveTvRecordings else when (aggLib.library.collectionType) {
 															CollectionType.LIVETV, CollectionType.MUSIC -> {
 																itemLauncher.getUserViewDestination(aggLib.library)
 															}

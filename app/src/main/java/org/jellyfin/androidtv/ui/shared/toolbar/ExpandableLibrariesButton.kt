@@ -160,7 +160,7 @@ fun ExpandableLibrariesButton(
 									onClick = {
 										if (!isActiveLibrary) {
 											scope.launch {
-												val destination = when (aggLib.library.collectionType) {
+												val destination = if (itemLauncher.isRecordingFolder(aggLib.library.id)) Destinations.liveTvRecordings else when (aggLib.library.collectionType) {
 													CollectionType.LIVETV, CollectionType.MUSIC -> {
 														itemLauncher.getUserViewDestination(aggLib.library)
 													}

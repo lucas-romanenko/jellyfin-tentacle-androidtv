@@ -158,4 +158,9 @@ class GrowingRecordingTests : FunSpec({
 		// No audio at all is fine
 		url(hls, 60_000, audio = emptyMap(), default = null) shouldBe "$hls&StartTimeTicks=600000000"
 	}
+	test("an unknown audio codec or a malformed URL means no fast start, never a crash (#253)") {
+		url(hls, 60_000, audio = mapOf(1 to "")) shouldBe hls
+		val bad = "https://jf.example/videos/abc/master.m3u8?VideoCodec=h264&AudioCodec=aac&TranscodeReasons=%E0%A4%A"
+		url(bad, 60_000) shouldBe bad
+	}
 })

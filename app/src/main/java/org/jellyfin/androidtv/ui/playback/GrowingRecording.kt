@@ -149,7 +149,11 @@ fun growingRemuxStartMs(positionMs: Long, startAtLive: Boolean, expectedMs: Long
 
 private fun queryParams(url: String): List<Pair<String, String>> =
 	url.substringAfter('?', "").split('&').filter { it.isNotEmpty() }.map {
-		it.substringBefore('=') to java.net.URLDecoder.decode(it.substringAfter('=', ""), "UTF-8")
+		it.substringBefore('=') to try {
+			java.net.URLDecoder.decode(it.substringAfter('=', ""), "UTF-8")
+		} catch (e: IllegalArgumentException) {
+			"\u0000" // undecodable: matches no codec or reason, so no fast start
+		}
 	}
 
 private fun List<Pair<String, String>>.param(name: String): String? =
@@ -167,7 +171,7 @@ fun growingStreamUrl(
 	videoCodec: String?,
 	audioCodecs: Map<Int, String>,
 	defaultAudioIndex: Int?,
-	isEmby: Boolean,
+	isEmby: Boolean, // or a server it can't tell: only Jellyfin gets the start
 ): String {
 	if (remuxStartMs <= 0 || isEmby || !url.substringBefore('?').endsWith(".m3u8", ignoreCase = true)) return url
 	if (!growingCopiesEveryStream(url, videoCodec, audioCodecs, defaultAudioIndex)) return url

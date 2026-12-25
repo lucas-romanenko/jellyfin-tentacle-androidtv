@@ -928,7 +928,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
     private void handlePlaybackInfoError(Exception exception) {
         Timber.e(exception, "Error getting playback stream info");
         if (mFragment == null) return;
-        if (!isLiveTv && playbackInfoRetries > 0) {
+        if (!isLiveTv && PlayerErrorPolicy.isServerNotAnswering(exception)) {
             Utils.showToast(mFragment.getContext(), mFragment.getString(R.string.msg_server_not_answering));
         } else if (exception instanceof PlaybackException) {
             PlaybackException ex = (PlaybackException) exception;

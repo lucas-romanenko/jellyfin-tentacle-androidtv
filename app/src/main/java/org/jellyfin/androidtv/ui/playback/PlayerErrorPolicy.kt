@@ -70,7 +70,10 @@ const val PLAYBACK_INFO_RETRIES = 18
  * (no connection, a 502-504) or the network is away for a moment. Any other status, or an answer
  * that names a reason, is about this title: said at once.
  */
-fun canAskPlaybackInfoAgain(error: Exception, retries: Int): Boolean = retries < PLAYBACK_INFO_RETRIES && when (error) {
+fun canAskPlaybackInfoAgain(error: Exception, retries: Int): Boolean = retries < PLAYBACK_INFO_RETRIES && isServerNotAnswering(error)
+
+/** No answer from the server itself, as opposed to an answer that refuses this title. */
+fun isServerNotAnswering(error: Exception): Boolean = when (error) {
 	is org.jellyfin.androidtv.data.compat.PlaybackException -> false
 	is InvalidStatusException -> error.status in 502..504
 	is ApiClientException -> true

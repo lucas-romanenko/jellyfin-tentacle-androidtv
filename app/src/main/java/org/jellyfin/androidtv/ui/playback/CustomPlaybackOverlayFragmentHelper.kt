@@ -49,20 +49,23 @@ fun CustomPlaybackOverlayFragment.toggleFavorite() {
 
 fun CustomPlaybackOverlayFragment.refreshSelectedProgram() {
 	val api by inject<ApiClient>()
+	val id = mSelectedProgram?.id ?: return
 
 	lifecycleScope.launch {
 		runCatching {
 			val item = withContext(Dispatchers.IO) {
-				api.userLibraryApi.getItem(mSelectedProgram.id).content
+				api.userLibraryApi.getItem(id).content
 			}
-			mSelectedProgram = item
+			// Focus moved on meanwhile: a slower answer for an earlier programme must not replace
+			// it, or OK and Record would act on that one (as in the main guide)
+			if (mSelectedProgram?.id == id) mSelectedProgram = item
 		}.onFailure { error ->
 			// The player closed while this ran: it's gone, there is nothing to redraw (#181)
 			error.rethrowIfCancelled()
 			Timber.e(error, "Unable to get program details")
 		}
 
-		detailUpdateInternal();
+		if (mSelectedProgram?.id == id) detailUpdateInternal()
 	}
 }
 

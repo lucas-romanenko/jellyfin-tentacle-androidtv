@@ -89,6 +89,11 @@ fun StillWatchingScreen(
 		viewModel.setItemId(itemId)
 	}
 
+	// The episode can't be read (the server is away, it was deleted): back, not a blank screen
+	LaunchedEffect(state) {
+		if (state == StillWatchingState.NO_DATA) navigationRepository.goBack()
+	}
+
 	val item by viewModel.item.collectAsState()
 	if (item == null) return
 

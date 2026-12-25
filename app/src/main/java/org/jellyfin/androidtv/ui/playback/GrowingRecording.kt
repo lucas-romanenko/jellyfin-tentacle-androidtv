@@ -131,10 +131,13 @@ fun growingStopPosition(positionMs: Long): Long = if (positionMs >= 60_000L) pos
  * and Watch live on a 4 h recording ~27 min. An ffmpeg that throttles the skipped part too is
  * as slow as before, never slower.
  *
- * Only when every stream is copied: a stream ffmpeg encodes (audio Jellyfin converts, video it
- * transcodes, a subtitle burnt in) loses everything before the start, so the part before it
- * would play silent or not at all. Jellyfin names why it isn't playing the file as is in the
- * URL's `TranscodeReasons`; only the container ones leave every stream copied.
+ * Only for Jellyfin's HLS remux (a progressive URL, or a server whose input can seek, such as
+ * Emby, would really start there and shift every position), and only when every stream is
+ * copied: a stream ffmpeg encodes (audio it converts, video it transcodes, a subtitle burnt in)
+ * loses everything before the start, so that part would play silent or not at all (checked:
+ * audio encoded after a failed `-ss` was missing until the start). Copy is judged from the URL
+ * the way Jellyfin decides it: the source's codecs in its `VideoCodec`/`AudioCodec` lists, no
+ * stream copy turned off, no subtitle burnt in, and no transcode reason but the container's.
  */
 
 /** Transcode reasons that keep every stream copied (only the container changes). */
@@ -144,27 +147,48 @@ private val GROWING_COPY_REASONS = setOf("ContainerNotSupported", "DirectPlayErr
 fun growingRemuxStartMs(positionMs: Long, startAtLive: Boolean, expectedMs: Long): Long =
 	(if (startAtLive) expectedMs else positionMs).coerceAtLeast(0)
 
+private fun queryParams(url: String): List<Pair<String, String>> =
+	url.substringAfter('?', "").split('&').filter { it.isNotEmpty() }.map {
+		it.substringBefore('=') to java.net.URLDecoder.decode(it.substringAfter('=', ""), "UTF-8")
+	}
+
+private fun List<Pair<String, String>>.param(name: String): String? =
+	firstOrNull { it.first.equals(name, ignoreCase = true) }?.second
+
 /**
- * The growing recording's stream URL with the remux start in it. Jellyfin leaves the start out of
- * HLS URLs (it seeks by segment there), but its master playlist passes its query on to
- * `live.m3u8`, which gives it to ffmpeg.
+ * The growing recording's stream URL with the remux start in it, or [url] as it is when the start
+ * can't be used safely (see above). Jellyfin leaves the start out of HLS URLs (it seeks by segment
+ * there), but its master playlist passes its query on to `live.m3u8`, which gives it to ffmpeg.
+ * [videoCodec] is the source's video codec, [audioCodecs] its audio codecs by stream index.
  */
-fun growingStreamUrl(url: String, remuxStartMs: Long): String {
-	if (remuxStartMs > 0 && !growingCopiesEveryStream(url)) return url
+fun growingStreamUrl(
+	url: String,
+	remuxStartMs: Long,
+	videoCodec: String?,
+	audioCodecs: Map<Int, String>,
+	defaultAudioIndex: Int?,
+	isEmby: Boolean,
+): String {
+	if (remuxStartMs <= 0 || isEmby || !url.substringBefore('?').endsWith(".m3u8", ignoreCase = true)) return url
+	if (!growingCopiesEveryStream(url, videoCodec, audioCodecs, defaultAudioIndex)) return url
 	val q = url.indexOf('?')
 	val base = if (q < 0) url else url.substring(0, q)
 	val params = if (q < 0) mutableListOf() else url.substring(q + 1).split('&')
 		.filter { it.isNotEmpty() && !it.substringBefore('=').equals("StartTimeTicks", ignoreCase = true) }
 		.toMutableList()
-	if (remuxStartMs > 0) params.add("StartTimeTicks=${remuxStartMs * 10_000}")
-	return if (params.isEmpty()) base else base + "?" + params.joinToString("&")
+	params.add("StartTimeTicks=${remuxStartMs * 10_000}")
+	return base + "?" + params.joinToString("&")
 }
 
-/** Whether the stream URL's transcode reasons leave every stream copied (none, or container ones). */
-fun growingCopiesEveryStream(url: String): Boolean {
-	val value = url.substringAfter('?', "").split('&')
-		.firstOrNull { it.substringBefore('=').equals("TranscodeReasons", ignoreCase = true) }
-		?.substringAfter('=', "") ?: return true
-	return java.net.URLDecoder.decode(value, "UTF-8").split(',').map { it.trim() }
-		.filter { it.isNotEmpty() }.all { it in GROWING_COPY_REASONS }
+/** Whether Jellyfin will copy every stream for this URL (see above). */
+fun growingCopiesEveryStream(url: String, videoCodec: String?, audioCodecs: Map<Int, String>, defaultAudioIndex: Int?): Boolean {
+	val params = queryParams(url)
+	fun list(name: String) = params.param(name)?.split(',')?.map { it.trim().lowercase() }?.filter { it.isNotEmpty() }.orEmpty()
+	if (!list("TranscodeReasons").all { reason -> GROWING_COPY_REASONS.any { it.equals(reason, ignoreCase = true) } }) return false
+	if (params.param("AllowVideoStreamCopy").equals("false", true) || params.param("AllowAudioStreamCopy").equals("false", true)) return false
+	if (params.param("SubtitleMethod").equals("Encode", true)) return false
+	if (videoCodec.isNullOrBlank() || videoCodec.lowercase() !in list("VideoCodec")) return false
+	val audioIndex = params.param("AudioStreamIndex")?.toIntOrNull() ?: defaultAudioIndex ?: audioCodecs.keys.minOrNull()
+	val audioCodec = audioIndex?.let { audioCodecs[it] } ?: return audioCodecs.isEmpty()
+	return audioCodec.lowercase() in list("AudioCodec")
 }

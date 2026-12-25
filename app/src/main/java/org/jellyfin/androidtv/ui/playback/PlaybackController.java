@@ -15,6 +15,9 @@ import androidx.media3.common.util.UnstableApi;
 
 import org.jellyfin.androidtv.R;
 import org.jellyfin.androidtv.auth.repository.SessionRepository;
+import org.jellyfin.androidtv.auth.repository.ServerRepository;
+import org.jellyfin.androidtv.auth.model.Server;
+import org.tentacle.server.core.model.ServerType;
 import org.jellyfin.androidtv.data.compat.PlaybackException;
 import org.jellyfin.androidtv.data.compat.StreamInfo;
 import org.jellyfin.androidtv.data.compat.VideoOptions;
@@ -75,6 +78,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
     private Lazy<VideoQueueManager> videoQueueManager = inject(VideoQueueManager.class);
     private Lazy<ApiClient> api = inject(ApiClient.class);
     private Lazy<ApiClientFactory> apiClientFactory = inject(ApiClientFactory.class);
+    private Lazy<ServerRepository> serverRepository = inject(ServerRepository.class);
     private Lazy<SessionRepository> sessionRepository = inject(SessionRepository.class);
     private Lazy<DataRefreshService> dataRefreshService = inject(DataRefreshService.class);
     private Lazy<ReportingHelper> reportingHelper = inject(ReportingHelper.class);
@@ -972,8 +976,25 @@ public class PlaybackController implements PlaybackControllerNotifiable {
             long expectedMs = growingStartAtLive ? GrowingRecordingKt.growingExpectedMs(item.getStartDate(), LocalDateTime.now()) : 0;
             long remuxStartMs = GrowingRecordingKt.growingRemuxStartMs(position, growingStartAtLive, expectedMs);
             if (remuxStartMs > 0 && response.getMediaUrl() != null) {
-                Timber.i("Growing recording: the remux starts reading fast up to %d ms", remuxStartMs);
-                response.setMediaUrl(GrowingRecordingKt.growingStreamUrl(response.getMediaUrl(), remuxStartMs));
+                MediaSourceInfo growingSource = response.getMediaSource();
+                org.jellyfin.sdk.model.api.MediaStream videoStream = JavaCompat.getVideoStream(growingSource);
+                java.util.Map<Integer, String> audioCodecs = new java.util.HashMap<>();
+                if (growingSource.getMediaStreams() != null) {
+                    for (org.jellyfin.sdk.model.api.MediaStream stream : growingSource.getMediaStreams()) {
+                        if (stream.getType() == MediaStreamType.AUDIO && stream.getCodec() != null) audioCodecs.put(stream.getIndex(), stream.getCodec());
+                    }
+                }
+                Server server = serverRepository.getValue().getCurrentServer().getValue();
+                String url = response.getMediaUrl();
+                String fastUrl = GrowingRecordingKt.growingStreamUrl(url, remuxStartMs,
+                        videoStream != null ? videoStream.getCodec() : null, audioCodecs,
+                        growingSource.getDefaultAudioStreamIndex(), server != null && server.getServerType() == ServerType.EMBY);
+                if (fastUrl.equals(url)) {
+                    Timber.i("Growing recording: no fast start to %d ms (a stream is encoded, or not Jellyfin's HLS remux)", remuxStartMs);
+                } else {
+                    Timber.i("Growing recording: the remux reads fast up to %d ms", remuxStartMs);
+                    response.setMediaUrl(fastUrl);
+                }
             }
         }
         mCurrentOptions.setMediaSourceId(response.getMediaSource().getId());

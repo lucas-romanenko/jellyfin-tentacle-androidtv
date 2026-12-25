@@ -121,25 +121,41 @@ class GrowingRecordingTests : FunSpec({
 		growingRemuxStartMs(positionMs = -5, startAtLive = false, expectedMs = 0) shouldBe 0
 	}
 
+	val hls = "https://jf.example/videos/abc/master.m3u8?DeviceId=d&VideoCodec=h264,hevc&AudioCodec=aac,mp3&TranscodeReasons=ContainerNotSupported"
+	val aac = mapOf(1 to "aac")
+	fun url(u: String, ms: Long, video: String? = "h264", audio: Map<Int, String> = aac, default: Int? = 1, emby: Boolean = false) =
+		growingStreamUrl(u, ms, video, audio, default, emby)
+
 	test("the start goes into the stream URL, which Jellyfin leaves it out of for HLS (#253)") {
-		val url = "https://jf.example/videos/abc/master.m3u8?DeviceId=d&MediaSourceId=x&PlaySessionId=p"
-		growingStreamUrl(url, 1_470_000) shouldBe "$url&StartTimeTicks=14700000000"
-		growingStreamUrl(url, 0) shouldBe url
-		growingStreamUrl("$url&StartTimeTicks=5", 0) shouldBe url
-		growingStreamUrl("https://jf.example/videos/abc/master.m3u8?starttimeticks=5&DeviceId=d", 2_000) shouldBe
-			"https://jf.example/videos/abc/master.m3u8?DeviceId=d&StartTimeTicks=20000000"
-		growingStreamUrl("https://jf.example/videos/abc/live.m3u8", 2_000) shouldBe
-			"https://jf.example/videos/abc/live.m3u8?StartTimeTicks=20000000"
+		url(hls, 1_470_000) shouldBe "$hls&StartTimeTicks=14700000000"
+		url(hls, 0) shouldBe hls
+		url("$hls&StartTimeTicks=5", 2_000) shouldBe "$hls&StartTimeTicks=20000000"
+		url("https://jf.example/videos/abc/live.m3u8?VideoCodec=h264&AudioCodec=aac", 2_000) shouldBe
+			"https://jf.example/videos/abc/live.m3u8?VideoCodec=h264&AudioCodec=aac&StartTimeTicks=20000000"
 	}
 
-	test("the start is left out when Jellyfin encodes a stream: the part before it would be silent (#253)") {
-		val base = "https://jf.example/videos/abc/master.m3u8?DeviceId=d"
-		growingCopiesEveryStream(base) shouldBe true
-		growingCopiesEveryStream("$base&TranscodeReasons=ContainerNotSupported") shouldBe true
-		growingCopiesEveryStream("$base&TranscodeReasons=ContainerNotSupported%2CAudioCodecNotSupported") shouldBe false
-		growingCopiesEveryStream("$base&TranscodeReasons=SubtitleCodecNotSupported&x=1") shouldBe false
-		growingStreamUrl("$base&TranscodeReasons=AudioCodecNotSupported", 60_000) shouldBe "$base&TranscodeReasons=AudioCodecNotSupported"
-		growingStreamUrl("$base&TranscodeReasons=ContainerNotSupported", 60_000) shouldBe
-			"$base&TranscodeReasons=ContainerNotSupported&StartTimeTicks=600000000"
+	test("only Jellyfin's HLS remux gets it: elsewhere the server could really start there (#253)") {
+		url(hls, 60_000, emby = true) shouldBe hls
+		val progressive = "https://jf.example/videos/abc/stream.ts?VideoCodec=h264&AudioCodec=aac"
+		url(progressive, 60_000) shouldBe progressive
+	}
+
+	test("the start is left out when Jellyfin would encode a stream: the part before it would be silent (#253)") {
+		// MP2 broadcast audio the TV's profile doesn't list: encoded, though the reasons say only container
+		url(hls, 60_000, audio = mapOf(1 to "mp2")) shouldBe hls
+		// The audio picked, not the default
+		url("$hls&AudioStreamIndex=2", 60_000, audio = mapOf(1 to "aac", 2 to "ac3")) shouldBe "$hls&AudioStreamIndex=2"
+		// The forced H.264 retry on an HEVC source
+		val h264Only = hls.replace("h264,hevc", "h264")
+		url(h264Only, 60_000, video = "hevc") shouldBe h264Only
+		url(hls, 60_000, video = null) shouldBe hls
+		for (extra in listOf("&TranscodeReasons=AudioCodecNotSupported", "&AllowAudioStreamCopy=false", "&SubtitleMethod=Encode")) {
+			val u = hls.replace("&TranscodeReasons=ContainerNotSupported", "") + extra
+			url(u, 60_000) shouldBe u
+		}
+		url(hls.replace("ContainerNotSupported", "ContainerNotSupported%2CVideoLevelNotSupported"), 60_000) shouldBe
+			hls.replace("ContainerNotSupported", "ContainerNotSupported%2CVideoLevelNotSupported")
+		// No audio at all is fine
+		url(hls, 60_000, audio = emptyMap(), default = null) shouldBe "$hls&StartTimeTicks=600000000"
 	}
 })

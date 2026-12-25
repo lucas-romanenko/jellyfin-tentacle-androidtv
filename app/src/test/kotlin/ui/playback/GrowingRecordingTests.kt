@@ -113,4 +113,22 @@ class GrowingRecordingTests : FunSpec({
 		growingStopPosition(0) shouldBe 0
 		growingStopPosition(754_000) shouldBe 754_000
 	}
+	test("the remux is asked to start where the player is going, so it reads there at disk speed (#253)") {
+		growingRemuxStartMs(positionMs = 1_470_000, startAtLive = false, expectedMs = 9_000_000) shouldBe 1_470_000
+		growingRemuxStartMs(positionMs = 0, startAtLive = true, expectedMs = 14_400_000) shouldBe 14_400_000
+		growingRemuxStartMs(positionMs = 0, startAtLive = false, expectedMs = 14_400_000) shouldBe 0
+		growingRemuxStartMs(positionMs = 0, startAtLive = true, expectedMs = 0) shouldBe 0
+		growingRemuxStartMs(positionMs = -5, startAtLive = false, expectedMs = 0) shouldBe 0
+	}
+
+	test("the start goes into the stream URL, which Jellyfin leaves it out of for HLS (#253)") {
+		val url = "https://jf.example/videos/abc/master.m3u8?DeviceId=d&MediaSourceId=x&PlaySessionId=p"
+		growingStreamUrl(url, 1_470_000) shouldBe "$url&StartTimeTicks=14700000000"
+		growingStreamUrl(url, 0) shouldBe url
+		growingStreamUrl("$url&StartTimeTicks=5", 0) shouldBe url
+		growingStreamUrl("https://jf.example/videos/abc/master.m3u8?starttimeticks=5&DeviceId=d", 2_000) shouldBe
+			"https://jf.example/videos/abc/master.m3u8?DeviceId=d&StartTimeTicks=20000000"
+		growingStreamUrl("https://jf.example/videos/abc/live.m3u8", 2_000) shouldBe
+			"https://jf.example/videos/abc/live.m3u8?StartTimeTicks=20000000"
+	}
 })

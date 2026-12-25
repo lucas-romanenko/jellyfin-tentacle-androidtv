@@ -354,6 +354,8 @@
     <string name="too_many_errors">Too many errors. Giving up</string>
     <string name="msg_preparing_subtitles">Preparing subtitles…</string>
     <string name="msg_preparing_stream">Preparing the video…</string>
+    <string name="msg_server_not_answering_waiting">The server isn\'t answering. Trying again…</string>
+    <string name="msg_server_not_answering">The server isn\'t answering. Try again in a few minutes.</string>
     <string name="msg_still_preparing">Still preparing…</string>
     <string name="update_dialog_title">A new version of Tentacle is ready: %1$s</string>
     <string name="update_dialog_no_notes">This version brings fixes and improvements.</string>

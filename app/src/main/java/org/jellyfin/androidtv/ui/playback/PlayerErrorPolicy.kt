@@ -10,6 +10,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.jellyfin.sdk.api.client.exception.ApiClientException
+import org.jellyfin.sdk.api.client.exception.InvalidStatusException
 
 /** A live stream that shows no progress this long, once it has played, is retried (#60). */
 const val LIVE_STALL_MS = 20_000L
@@ -58,6 +60,22 @@ fun canWaitForServerStart(isLive: Boolean, serverStream: Boolean, hasPlayed: Boo
 		PlaybackException.ERROR_CODE_IO_UNSPECIFIED -> true
 		else -> false
 	}
+
+/** A film whose server doesn't answer is asked for again this often, for about a minute and a half. */
+const val PLAYBACK_INFO_RETRY_MS = 5_000L
+const val PLAYBACK_INFO_RETRIES = 18
+
+/**
+ * Whether a film's stream is asked for again after the server failed to answer: it is restarting
+ * (no connection, a 502-504) or the network is away for a moment. Any other status, or an answer
+ * that names a reason, is about this title: said at once.
+ */
+fun canAskPlaybackInfoAgain(error: Exception, retries: Int): Boolean = retries < PLAYBACK_INFO_RETRIES && when (error) {
+	is org.jellyfin.androidtv.data.compat.PlaybackException -> false
+	is InvalidStatusException -> error.status in 502..504
+	is ApiClientException -> true
+	else -> false
+}
 
 /** What the player says while it waits for the server ([canWaitForServerStart]). */
 enum class StartWaitMessage { SUBTITLES, STREAM, STILL }

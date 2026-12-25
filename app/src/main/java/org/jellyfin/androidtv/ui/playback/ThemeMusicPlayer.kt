@@ -148,8 +148,7 @@ class ThemeMusicPlayer(
 		val baseUrl = api.baseUrl ?: throw IllegalStateException("API base URL is null")
 		val token = api.accessToken ?: throw IllegalStateException("API token is null")
 		
-		// Use static stream with low bitrate for background music
-		return "$baseUrl/Audio/$themeItemId/stream?static=true&audioCodec=mp3&audioBitrate=128000&api_key=$token"
+		return themeSongUrl(baseUrl, themeItemId.toString(), token)
 	}
 	
 	/**
@@ -291,3 +290,11 @@ class ThemeMusicPlayer(
 	 */
 	fun isPlaying(): Boolean = mediaPlayer?.isPlaying == true
 }
+
+/**
+ * A theme song as a low-bitrate static stream. The token goes in `ApiKey`, which Jellyfin
+ * 10.11 and 12 take (12 refuses `api_key` unless legacy authorization is on, #1013), and in
+ * `api_key` for Emby: MediaPlayer fetches the URL itself, past EmbyCompatInterceptor.
+ */
+internal fun themeSongUrl(baseUrl: String, themeItemId: String, token: String): String =
+	"$baseUrl/Audio/$themeItemId/stream?static=true&audioCodec=mp3&audioBitrate=128000&ApiKey=$token&api_key=$token"

@@ -4,8 +4,6 @@ import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.MediaProtocol
 import org.jellyfin.sdk.model.api.MediaSourceInfo
-import java.time.Duration
-import java.time.LocalDateTime
 
 /*
  * A recording Jellyfin is still writing, played from its start (#239).
@@ -35,8 +33,20 @@ private const val STATUS_IN_PROGRESS = "InProgress"
 /** How far from the end of what's written a seek may land, so the player has segments to play. */
 const val GROWING_EDGE_MARGIN_MS = 10_000L
 
-/** How long a resume (or Watch live) waits for the server's remux to reach the position. */
+/**
+ * How long a resume (or Watch live) waits for the server's remux to reach the position when it
+ * comes on slowly or not at all, and how long at most while it is catching up fast
+ * ([GrowingCatchUp]).
+ */
 const val GROWING_RESUME_WAIT_MS = 45_000L
+const val GROWING_CATCH_UP_MAX_MS = 180_000L
+
+/**
+ * Where the remux starts for Watch live: past the end of any recording, so all of it is read fast
+ * (how long it is can't be told from the item: its start is the programme's, without the
+ * pre-padding). Under 24 h: Jellyfin writes it as hh:mm:ss.
+ */
+const val GROWING_LIVE_REMUX_START_MS = 23 * 3_600_000L
 
 /**
  * The start position that asks for the live end of a recording still recording (Watch live,
@@ -54,23 +64,41 @@ fun isLiveEdgeStart(positionMs: Long): Boolean = positionMs >= GROWING_LIVE_EDGE
 fun growingCaughtUp(grewMs: Long, overMs: Long): Boolean = overMs > 0 && grewMs * 2 < overMs * 5
 
 /**
- * How long the recording should be by now, from its start ([BaseItemDto.startDate], the
- * programme's start: a rule's pre-padding only makes it longer), or 0 when unknown.
+ * How the server's remux of a growing recording comes on, from the length the player sees (it
+ * changes with every playlist update). A 150 min game took 55 s to read (9 GB, about 3 min of
+ * video a second), so a wait that ends after 45 s whatever happens put Watch live at 2:10 of a
+ * longer one.
  */
-fun growingExpectedMs(start: LocalDateTime?, now: LocalDateTime): Long =
-	start?.let { Duration.between(it, now).toMillis() }?.takeIf { it in 1..86_400_000L } ?: 0L
+class GrowingCatchUp(private val askedAtMs: Long) {
+	private var writtenMs = -1L
+	private var changedAtMs = 0L
+	private var grewMs = -1L
+	private var overMs = -1L
 
-/**
- * Whether Watch live can go to the live end now: what's written is as long as the recording
- * should be (less a minute), or its last growth ([grewMs] over [overMs], between two playlist
- * updates; negative before the second) was about real time, or it has waited
- * [GROWING_RESUME_WAIT_MS]. The first playlist the player gets on a long recording holds only
- * what the server remuxed in its first second (2:25 of a 35 min recording on 30 Oct).
- */
-fun growingAtLiveEnd(writtenMs: Long, expectedMs: Long, grewMs: Long, overMs: Long, waitedMs: Long): Boolean =
-	waitedMs >= GROWING_RESUME_WAIT_MS ||
-		(writtenMs > 0 && expectedMs > 0 && writtenMs >= expectedMs - 60_000L) ||
-		(grewMs >= 0 && growingCaughtUp(grewMs, overMs))
+	fun update(writtenMs: Long, nowMs: Long) {
+		if (writtenMs == this.writtenMs) return
+		if (this.writtenMs > 0) {
+			grewMs = writtenMs - this.writtenMs
+			overMs = nowMs - changedAtMs
+		}
+		this.writtenMs = writtenMs
+		changedAtMs = nowMs
+	}
+
+	/** The remux is at the recording's live end: its last growth was about real time. */
+	val atLiveEnd: Boolean get() = grewMs >= 0 && growingCaughtUp(grewMs, overMs)
+
+	/**
+	 * Waited long enough: [GROWING_RESUME_WAIT_MS], or [GROWING_CATCH_UP_MAX_MS] while it still
+	 * grows at 20x real time or faster (a remux read at 10x would take many minutes).
+	 */
+	fun givenUp(nowMs: Long): Boolean {
+		val waitedMs = nowMs - askedAtMs
+		if (waitedMs < GROWING_RESUME_WAIT_MS) return false
+		val sinceMs = maxOf(overMs, nowMs - changedAtMs)
+		return waitedMs >= GROWING_CATCH_UP_MAX_MS || grewMs < 0 || grewMs < sinceMs * 20
+	}
+}
 
 /** A recording that is still recording, by the item alone (before any PlaybackInfo). */
 fun isRecordingInProgress(item: BaseItemDto?): Boolean =
@@ -106,11 +134,11 @@ fun growingSeekTarget(requestedMs: Long, writtenMs: Long, liveEdgeMs: Long = -1)
 }
 
 /**
- * Whether a resume at [targetMs] can seek now: the server's remux has reached it, or it has had
- * [GROWING_RESUME_WAIT_MS] (then the seek goes as far as there is).
+ * Whether a resume at [targetMs] can seek now: the server's remux has reached it, or the wait is
+ * over ([GrowingCatchUp.givenUp]; then the seek goes as far as there is).
  */
-fun growingResumeReady(targetMs: Long, writtenMs: Long, waitedMs: Long): Boolean =
-	writtenMs >= targetMs + GROWING_EDGE_MARGIN_MS || waitedMs >= GROWING_RESUME_WAIT_MS
+fun growingResumeReady(targetMs: Long, writtenMs: Long, givenUp: Boolean): Boolean =
+	writtenMs >= targetMs + GROWING_EDGE_MARGIN_MS || givenUp
 
 /**
  * The position (ms) to save for a growing recording when playback stops. Under a minute in is
@@ -143,9 +171,9 @@ fun growingStopPosition(positionMs: Long): Long = if (positionMs >= 60_000L) pos
 /** Transcode reasons that keep every stream copied (only the container changes). */
 private val GROWING_COPY_REASONS = setOf("ContainerNotSupported", "DirectPlayError")
 
-/** The position (ms) the remux should reach fast: Watch live's live end, else the position. */
-fun growingRemuxStartMs(positionMs: Long, startAtLive: Boolean, expectedMs: Long): Long =
-	(if (startAtLive) expectedMs else positionMs).coerceAtLeast(0)
+/** The position (ms) the remux should reach fast: all of it for Watch live, else the position. */
+fun growingRemuxStartMs(positionMs: Long, startAtLive: Boolean): Long =
+	if (startAtLive) GROWING_LIVE_REMUX_START_MS else positionMs.coerceAtLeast(0)
 
 private fun queryParams(url: String): List<Pair<String, String>> =
 	url.substringAfter('?', "").split('&').filter { it.isNotEmpty() }.map {

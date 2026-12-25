@@ -146,7 +146,11 @@ The code wins where they differ.
   (Lucas, 30 Oct): Watch live starts at its live end (start position
   `GROWING_LIVE_EDGE_MS`; once the remux grows at about real time,
   `growingCaughtUp`, the player seeks to the end), Jump to live seeks there
-  again. Jellyfin swaps in its own source while it
+  again. The remux reads about 3 min of video a second, so `GrowingCatchUp`
+  waits up to 3 min while it comes on fast and 45 s otherwise, and Watch live
+  asks it to start past any recording (`GROWING_LIVE_REMUX_START_MS`, under
+  24 h). Don't work out the recording's length from the item's StartDate: that
+  is the programme's, without the pre-padding. Jellyfin swaps in its own source while it
   records (another id, File, infinite, no runtime), only as HLS: an EVENT
   `live.m3u8` that ffmpeg remuxes (copy) from 0:00 of the growing .ts and
   appends to. PlaybackInfo gets no MediaSourceId (the item's own id gives

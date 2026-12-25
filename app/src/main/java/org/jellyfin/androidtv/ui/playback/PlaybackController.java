@@ -973,8 +973,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
             // Its length is what the player has of it, never a runtime probed from the half-written file
             if (mVideoManager != null) mVideoManager.setMetaDuration(-1);
             // The remux reads fast up to where the player is going, then 10x (#253)
-            long expectedMs = growingStartAtLive ? GrowingRecordingKt.growingExpectedMs(item.getStartDate(), LocalDateTime.now()) : 0;
-            long remuxStartMs = GrowingRecordingKt.growingRemuxStartMs(position, growingStartAtLive, expectedMs);
+            long remuxStartMs = GrowingRecordingKt.growingRemuxStartMs(position, growingStartAtLive);
             if (remuxStartMs > 0 && response.getMediaUrl() != null) {
                 MediaSourceInfo growingSource = response.getMediaSource();
                 org.jellyfin.sdk.model.api.MediaStream videoStream = JavaCompat.getVideoStream(growingSource);
@@ -1705,15 +1704,18 @@ public class PlaybackController implements PlaybackControllerNotifiable {
 
     private void initialSeek(final long position) {
         final long askedAt = Instant.now().toEpochMilli();
+        final GrowingCatchUp catchUp = new GrowingCatchUp(askedAt);
         if (growingRecording) growingSeekPendingMs = position;
         mHandler.post(new Runnable() {
             @Override
             public void run() {
                 if (mVideoManager == null)
                     return;
+                final long now = Instant.now().toEpochMilli();
+                if (growingRecording) catchUp.update(mVideoManager.getDuration(), now);
                 // The person sought themselves meanwhile: theirs wins
                 if (growingRecording && growingSeekPendingMs != position) return;
-                if (growingRecording && !GrowingRecordingKt.growingResumeReady(position, mVideoManager.getDuration(), Instant.now().toEpochMilli() - askedAt)) {
+                if (growingRecording && !GrowingRecordingKt.growingResumeReady(position, mVideoManager.getDuration(), catchUp.givenUp(now))) {
                     // The server's remux of the growing file hasn't reached the position yet
                     mHandler.postDelayed(this, 500);
                 } else if (mVideoManager.getDuration() <= 0) {
@@ -1736,36 +1738,23 @@ public class PlaybackController implements PlaybackControllerNotifiable {
     /**
      * Watch live on a recording still recording: the player starts at the end of what the server
      * has remuxed by then, which on a long recording is still catching up (it reads the file from
-     * 0:00, in about a second for 35 min on production). The spinner stays up until it has
-     * caught up ([GrowingRecordingKt#growingAtLiveEnd]), then the player goes to the live end.
+     * 0:00, about 3 minutes of video a second). The spinner stays up until it has caught up
+     * ([GrowingCatchUp]), then the player goes to the live end.
      * A seek of the person's own in the meantime ends the wait.
      */
     private void growingSeekToLive() {
         growingGoLivePending = true;
         final long askedAt = Instant.now().toEpochMilli();
-        BaseItemDto item = getCurrentlyPlayingItem();
-        final long expectedMs = GrowingRecordingKt.growingExpectedMs(item != null ? item.getStartDate() : null, LocalDateTime.now());
+        final GrowingCatchUp catchUp = new GrowingCatchUp(askedAt);
         mHandler.post(new Runnable() {
-            long lastDuration = -1;
-            long changedAt = 0;
-            long grew = -1;
-            long over = -1;
-
             @Override
             public void run() {
                 if (!growingGoLivePending || mVideoManager == null || !growingRecording) return;
                 long now = Instant.now().toEpochMilli();
                 long duration = mVideoManager.getDuration();
-                if (duration != lastDuration) {
-                    if (lastDuration > 0) {
-                        grew = duration - lastDuration;
-                        over = now - changedAt;
-                    }
-                    lastDuration = duration;
-                    changedAt = now;
-                }
-                if (GrowingRecordingKt.growingAtLiveEnd(duration, expectedMs, grew, over, now - askedAt)) {
-                    Timber.i("Growing recording: %d ms written (expected %d), going live after %d ms", duration, expectedMs, now - askedAt);
+                catchUp.update(duration, now);
+                if (catchUp.getAtLiveEnd() || catchUp.givenUp(now)) {
+                    Timber.i("Growing recording: %d ms written, going live after %d ms (caught up: %b)", duration, now - askedAt, catchUp.getAtLiveEnd());
                     jumpToLive();
                     finishedInitialSeek = true;
                     stopSpinner();

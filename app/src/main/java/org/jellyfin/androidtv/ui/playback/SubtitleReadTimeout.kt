@@ -21,8 +21,9 @@ class SubtitleReadTimeoutInterceptor(
 	private val unit: TimeUnit = TimeUnit.MINUTES,
 ) : Interceptor {
 	override fun intercept(chain: Interceptor.Chain): Response {
-		// STUB (test-first commit): no change yet
-		return chain.proceed(chain.request())
+		val request = chain.request()
+		if (!isSubtitleRequest(request.url.encodedPath)) return chain.proceed(request)
+		return chain.withReadTimeout(timeout.toInt(), unit).proceed(request)
 	}
 }
 

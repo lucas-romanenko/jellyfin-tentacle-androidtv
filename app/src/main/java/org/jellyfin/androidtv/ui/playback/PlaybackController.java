@@ -149,6 +149,9 @@ public class PlaybackController implements PlaybackControllerNotifiable {
     // preparing, and is waited for in place up to SERVER_START_WAITS times per item (H1).
     private boolean streamHasPlayed = false;
     private int serverStartWaits = 0;
+    // How often the server didn't answer for this film's stream (askAgainWhenServerAnswers)
+    private int playbackInfoRetries = 0;
+    private static final Object PLAYBACK_INFO_RETRY = new Object();
     private Runnable mLiveStallWatch;
 
     public PlaybackController(List<BaseItemDto> items, CustomPlaybackOverlayFragment fragment) {
@@ -880,6 +883,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
                         playInternal(item, position, internalOptions);
                         return;
                     }
+                    playbackInfoRetries = 0;
                     mCurrentOptions = internalOptions;
                     if (internalOptions.getSubtitleStreamIndex() == null) burningSubs = internalResponse.getSubtitleDeliveryMethod() == SubtitleDeliveryMethod.ENCODE;
                     startItem(item, position, internalResponse);
@@ -888,18 +892,45 @@ public class PlaybackController implements PlaybackControllerNotifiable {
                 @Override
                 public void onError(Exception exception) {
                     if (!isActive()) return;
-                    Timber.e(exception, "Unable to get stream info for internal player");
                     if (mVideoManager == null)
                         return;
+                    if (PlayerErrorPolicy.canAskPlaybackInfoAgain(exception, playbackInfoRetries)) {
+                        askAgainWhenServerAnswers(item, position, internalOptions, exception);
+                        return;
+                    }
+                    handlePlaybackInfoError(exception);
                 }
             });
         }
     }
 
+    /**
+     * The server doesn't answer (it restarts, the network is gone): the film waits for it and goes
+     * on where it was, instead of a black screen that nothing ends.
+     */
+    private void askAgainWhenServerAnswers(BaseItemDto item, Long position, VideoOptions options, Exception exception) {
+        Timber.w(exception, "Server not answering, asking again (%d)", playbackInfoRetries + 1);
+        if (playbackInfoRetries++ == 0 && mFragment != null)
+            Utils.showToast(mFragment.getContext(), mFragment.getString(R.string.msg_server_not_answering_waiting));
+        if (playbackRetries == 1) {
+            // The stream failed because the server went away, not because the TV can't play it
+            playbackRetries = 0;
+            options.setEnableDirectPlay(true);
+        }
+        mHandler.removeCallbacksAndMessages(PLAYBACK_INFO_RETRY);
+        mHandler.postAtTime(() -> {
+            if (mFragment == null || mVideoManager == null || mPlaybackState != PlaybackState.BUFFERING) return;
+            if (getCurrentlyPlayingItem() == null || !item.getId().equals(getCurrentlyPlayingItem().getId())) return;
+            playInternal(item, position, options);
+        }, PLAYBACK_INFO_RETRY, android.os.SystemClock.uptimeMillis() + PlayerErrorPolicy.PLAYBACK_INFO_RETRY_MS);
+    }
+
     private void handlePlaybackInfoError(Exception exception) {
         Timber.e(exception, "Error getting playback stream info");
         if (mFragment == null) return;
-        if (exception instanceof PlaybackException) {
+        if (!isLiveTv && playbackInfoRetries > 0) {
+            Utils.showToast(mFragment.getContext(), mFragment.getString(R.string.msg_server_not_answering));
+        } else if (exception instanceof PlaybackException) {
             PlaybackException ex = (PlaybackException) exception;
             switch (ex.getErrorCode()) {
                 case NOT_ALLOWED:
@@ -1277,6 +1308,8 @@ public class PlaybackController implements PlaybackControllerNotifiable {
         progressSinceError = false;
         liveReprepareTried = false;
         serverStartWaits = 0;
+        playbackInfoRetries = 0;
+        mHandler.removeCallbacksAndMessages(PLAYBACK_INFO_RETRY);
     }
 
     /**

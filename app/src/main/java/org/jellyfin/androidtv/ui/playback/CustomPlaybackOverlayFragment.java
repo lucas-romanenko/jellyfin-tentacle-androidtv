@@ -473,6 +473,9 @@ public class CustomPlaybackOverlayFragment extends Fragment implements LiveTvGui
         }
     };
 
+    // The press (its down time) that skipped forward or back, so its release doesn't again
+    private long mSkipPressTime = -1;
+
     @Override
     public boolean onKey(View v, int keyCode, KeyEvent event) {
         if (isRecentChannelsShowing()) {
@@ -537,6 +540,9 @@ public class CustomPlaybackOverlayFragment extends Fragment implements LiveTvGui
                     return true;
                 } else if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
                     playbackController.playPause();
+                    return true;
+                } else if (event.getDownTime() == mSkipPressTime) {
+                    // Its press already skipped: a gamepad's shoulder buttons skipped twice
                     return true;
                 } else if (keyCode == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD || keyCode == KeyEvent.KEYCODE_BUTTON_R1 || keyCode == KeyEvent.KEYCODE_BUTTON_R2) {
                     playbackController.fastForward();
@@ -682,12 +688,14 @@ public class CustomPlaybackOverlayFragment extends Fragment implements LiveTvGui
                     // Control fast forward and rewind if overlay hidden and not showing live TV
                     if (!playbackControllerContainer.getValue().getPlaybackController().isLiveTv()) {
                         if (keyCode == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD || keyCode == KeyEvent.KEYCODE_BUTTON_R1 || keyCode == KeyEvent.KEYCODE_BUTTON_R2) {
+                            mSkipPressTime = event.getDownTime();
                             playbackControllerContainer.getValue().getPlaybackController().fastForward();
                             setFadingEnabled(true);
                             return true;
                         }
 
                         if (keyCode == KeyEvent.KEYCODE_MEDIA_REWIND || keyCode == KeyEvent.KEYCODE_BUTTON_L1 || keyCode == KeyEvent.KEYCODE_BUTTON_L2) {
+                            mSkipPressTime = event.getDownTime();
                             playbackControllerContainer.getValue().getPlaybackController().rewind();
                             setFadingEnabled(true);
                             return true;

@@ -67,10 +67,10 @@ class GrowingRecordingTests : FunSpec({
 		growingSeekTarget(GROWING_LIVE_EDGE_MS, writtenMs = 3_600_000, liveEdgeMs = -1) shouldBe 3_590_000
 	}
 
-	test("a resume waits for the server's remux to reach it, at most 45 s") {
-		growingResumeReady(targetMs = 1_800_000, writtenMs = 600_000, waitedMs = 2_000) shouldBe false
-		growingResumeReady(targetMs = 1_800_000, writtenMs = 1_810_000, waitedMs = 2_000) shouldBe true
-		growingResumeReady(targetMs = 1_800_000, writtenMs = 600_000, waitedMs = 45_000) shouldBe true
+	test("a resume waits for the server's remux to reach it, or until the wait is over") {
+		growingResumeReady(targetMs = 1_800_000, writtenMs = 600_000, givenUp = false) shouldBe false
+		growingResumeReady(targetMs = 1_800_000, writtenMs = 1_810_000, givenUp = false) shouldBe true
+		growingResumeReady(targetMs = 1_800_000, writtenMs = 600_000, givenUp = true) shouldBe true
 	}
 
 	test("Watch live asks for the live end with a position no recording reaches") {
@@ -89,23 +89,40 @@ class GrowingRecordingTests : FunSpec({
 		growingCaughtUp(grewMs = 3_000, overMs = 0) shouldBe false
 	}
 
-	test("the length a recording should have by now, from its start") {
-		val now = java.time.LocalDateTime.of(2026, 10, 31, 19, 35)
-		growingExpectedMs(java.time.LocalDateTime.of(2026, 10, 31, 19, 0), now) shouldBe 35 * 60_000L
-		growingExpectedMs(null, now) shouldBe 0
-		growingExpectedMs(now.plusMinutes(5), now) shouldBe 0
-		growingExpectedMs(now.minusDays(2), now) shouldBe 0
+	/** Plays a remux to the app: the length after each playlist update; when the wait ends, and where. */
+	fun watchLive(everyMs: Long, writtenAt: (Long) -> Long): Pair<Long, Long> {
+		val catchUp = GrowingCatchUp(askedAtMs = 0)
+		var written = -1L
+		for (now in 0L..600_000L step 300) {
+			if (now % everyMs == 0L) written = writtenAt(now)
+			catchUp.update(written, now)
+			if (catchUp.atLiveEnd || catchUp.givenUp(now)) return now to written
+		}
+		error("never ended")
 	}
 
-	test("Watch live goes to the live end once the remux has caught up") {
-		// Production, 30 Oct: the first playlist held 2:25 of a 35 min recording, the next all of it
-		growingAtLiveEnd(writtenMs = 145_000, expectedMs = 2_100_000, grewMs = -1, overMs = -1, waitedMs = 500) shouldBe false
-		growingAtLiveEnd(writtenMs = 2_096_000, expectedMs = 2_100_000, grewMs = 1_951_000, overMs = 3_000, waitedMs = 3_500) shouldBe true
-		// Started late (expected too long): the growth at real time tells instead
-		growingAtLiveEnd(writtenMs = 2_096_000, expectedMs = 5_100_000, grewMs = 1_951_000, overMs = 3_000, waitedMs = 3_500) shouldBe false
-		growingAtLiveEnd(writtenMs = 2_099_000, expectedMs = 5_100_000, grewMs = 3_000, overMs = 3_000, waitedMs = 6_500) shouldBe true
-		// Never longer than 45 s
-		growingAtLiveEnd(writtenMs = 600_000, expectedMs = 5_100_000, grewMs = 60_000, overMs = 3_000, waitedMs = 45_000) shouldBe true
+	test("Watch live waits until the remux is at the live end, however long the recording") {
+		// Measured with Jellyfin's ffmpeg: about 175 s of video a second
+		for (minutes in listOf(5, 35, 105, 180, 300)) {
+			val (waited, landed) = watchLive(everyMs = 3_000) { now -> minOf(now * 175 + 2_000, minutes * 60_000L + now) }
+			(minutes * 60_000L + waited - landed <= 3_000) shouldBe true
+		}
+	}
+
+	test("Watch live does not stop before the live end because of the pre-padding") {
+		// 90 min into the programme, recorded from 15 min before it: 105 min in the file
+		val (_, landed) = watchLive(everyMs = 3_000) { now -> minOf(now * 175 + 2_000, 105 * 60_000L + now) }
+		(landed >= 105 * 60_000L) shouldBe true
+	}
+
+	test("a remux that comes on slowly, stands still or never starts is waited for 45 s, a fast one 3 min") {
+		watchLive(everyMs = 3_000) { now -> now * 10 + 2_000 }.first shouldBe 45_000 // -readrate 10
+		watchLive(everyMs = 3_000) { 600_000 }.first shouldBe 45_000
+		watchLive(everyMs = 3_000) { 0 }.first shouldBe 45_000
+		watchLive(everyMs = 3_000) { now -> now * 30 + 2_000 }.first shouldBe 180_000
+		// Fast at first, then nothing more: half a minute later it is over
+		val (stopped, _) = watchLive(everyMs = 3_000) { now -> minOf(now, 42_000L) * 175 + 2_000 }
+		(stopped in 45_000L..75_000L) shouldBe true
 	}
 
 	test("the position saved at a stop: under a minute is not started") {
@@ -114,11 +131,12 @@ class GrowingRecordingTests : FunSpec({
 		growingStopPosition(754_000) shouldBe 754_000
 	}
 	test("the remux is asked to start where the player is going, so it reads there at disk speed (#253)") {
-		growingRemuxStartMs(positionMs = 1_470_000, startAtLive = false, expectedMs = 9_000_000) shouldBe 1_470_000
-		growingRemuxStartMs(positionMs = 0, startAtLive = true, expectedMs = 14_400_000) shouldBe 14_400_000
-		growingRemuxStartMs(positionMs = 0, startAtLive = false, expectedMs = 14_400_000) shouldBe 0
-		growingRemuxStartMs(positionMs = 0, startAtLive = true, expectedMs = 0) shouldBe 0
-		growingRemuxStartMs(positionMs = -5, startAtLive = false, expectedMs = 0) shouldBe 0
+		growingRemuxStartMs(positionMs = 1_470_000, startAtLive = false) shouldBe 1_470_000
+		growingRemuxStartMs(positionMs = 0, startAtLive = false) shouldBe 0
+		growingRemuxStartMs(positionMs = -5, startAtLive = false) shouldBe 0
+		// Watch live: past any recording, but Jellyfin writes it as hh:mm:ss (24 h would be 0:00)
+		val live = growingRemuxStartMs(positionMs = 0, startAtLive = true)
+		(live in 20 * 3_600_000L until 24 * 3_600_000L) shouldBe true
 	}
 
 	val hls = "https://jf.example/videos/abc/master.m3u8?DeviceId=d&VideoCodec=h264,hevc&AudioCodec=aac,mp3&TranscodeReasons=ContainerNotSupported"

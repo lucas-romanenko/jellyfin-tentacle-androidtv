@@ -981,14 +981,23 @@ public class PlaybackController implements PlaybackControllerNotifiable {
                 java.util.Map<Integer, String> audioCodecs = new java.util.HashMap<>();
                 if (growingSource.getMediaStreams() != null) {
                     for (org.jellyfin.sdk.model.api.MediaStream stream : growingSource.getMediaStreams()) {
-                        if (stream.getType() == MediaStreamType.AUDIO && stream.getCodec() != null) audioCodecs.put(stream.getIndex(), stream.getCodec());
+                        // A codec Jellyfin can't name can't be matched for copy: "" never is
+                        if (stream.getType() == MediaStreamType.AUDIO) audioCodecs.put(stream.getIndex(), stream.getCodec() != null ? stream.getCodec() : "");
                     }
                 }
+                // The item's own server (multi-server: not always the session's)
                 Server server = serverRepository.getValue().getCurrentServer().getValue();
+                UUID itemServerId = mCurrentOptions.getServerId();
+                if (itemServerId != null) {
+                    server = null;
+                    for (Server stored : serverRepository.getValue().getStoredServers().getValue()) {
+                        if (itemServerId.equals(stored.getId())) server = stored;
+                    }
+                }
                 String url = response.getMediaUrl();
                 String fastUrl = GrowingRecordingKt.growingStreamUrl(url, remuxStartMs,
                         videoStream != null ? videoStream.getCodec() : null, audioCodecs,
-                        growingSource.getDefaultAudioStreamIndex(), server != null && server.getServerType() == ServerType.EMBY);
+                        growingSource.getDefaultAudioStreamIndex(), server == null || server.getServerType() == ServerType.EMBY);
                 if (fastUrl.equals(url)) {
                     Timber.i("Growing recording: no fast start to %d ms (a stream is encoded, or not Jellyfin's HLS remux)", remuxStartMs);
                 } else {

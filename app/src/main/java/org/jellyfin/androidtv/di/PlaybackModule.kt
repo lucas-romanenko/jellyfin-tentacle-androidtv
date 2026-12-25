@@ -19,6 +19,7 @@ import org.jellyfin.androidtv.ui.playback.MediaManager
 import org.jellyfin.androidtv.ui.playback.PlaybackLauncher
 import org.jellyfin.androidtv.ui.playback.PrePlaybackTrackSelector
 import org.jellyfin.androidtv.ui.playback.VideoQueueManager
+import org.jellyfin.androidtv.ui.playback.withSubtitleReadTimeout
 import org.jellyfin.androidtv.ui.playback.rewrite.RewriteMediaManager
 import org.jellyfin.androidtv.util.profile.createDeviceProfile
 import org.jellyfin.androidtv.util.sdk.ApiClientFactory
@@ -56,7 +57,8 @@ val playbackModule = module {
 			requestTimeout = Duration.ZERO
 		)
 
-		OkHttpDataSource.Factory(okHttpFactory.createClient(httpClientOptions))
+		// Subtitles Jellyfin extracts first get a longer read timeout (#261)
+		OkHttpDataSource.Factory(okHttpFactory.createClient(httpClientOptions).withSubtitleReadTimeout())
 	}
 
 	single { createPlaybackManager() }

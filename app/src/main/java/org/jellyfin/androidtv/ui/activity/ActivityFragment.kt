@@ -757,9 +757,7 @@ private fun SearchingCard(item: ActivitySearching, forNames: Boolean, onClick: (
 			)
 		}
 
-		val sub = listOf(item.episode, item.year).firstOrNull { it.isNotBlank() }.orEmpty()
-		val requester = forLabel(forNames, item.forName, item.requestedBy)
-		val line = listOfNotNull(sub.takeIf { it.isNotBlank() }, requester).joinToString(" \u00b7 ")
+		val line = searchingSubline(item, forLabel(forNames, item.forName, item.requestedBy))
 		if (line.isNotBlank()) {
 			Text(
 				text = line,
@@ -1039,6 +1037,23 @@ private fun ForLine(label: String?) {
 		maxLines = 1,
 		overflow = TextOverflow.Ellipsis,
 	)
+}
+
+/**
+ * The grey line under a Searching card's title (#260). A show says which episode is still
+ * missing and how many have already arrived ("Missing S01E01 · 1 downloaded"), so a card that
+ * looks unchanged doesn't hide an episode ready to watch. A movie shows its year. The requester
+ * ([forLabel]) follows either way.
+ */
+internal fun searchingSubline(item: ActivitySearching, requester: String? = null): String {
+	val isShow = item.mediaType == "series"
+	val parts = buildList {
+		if (isShow && item.episode.isNotBlank()) add("Missing ${item.episode}")
+		else if (item.year.isNotBlank()) add(item.year)
+		if (isShow && item.episodesOnDisk > 0) add("${item.episodesOnDisk} downloaded")
+		requester?.takeIf { it.isNotBlank() }?.let(::add)
+	}
+	return parts.joinToString(" \u00b7 ")
 }
 
 /**

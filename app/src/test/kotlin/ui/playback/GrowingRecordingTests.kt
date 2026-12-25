@@ -131,4 +131,15 @@ class GrowingRecordingTests : FunSpec({
 		growingStreamUrl("https://jf.example/videos/abc/live.m3u8", 2_000) shouldBe
 			"https://jf.example/videos/abc/live.m3u8?StartTimeTicks=20000000"
 	}
+
+	test("the start is left out when Jellyfin encodes a stream: the part before it would be silent (#253)") {
+		val base = "https://jf.example/videos/abc/master.m3u8?DeviceId=d"
+		growingCopiesEveryStream(base) shouldBe true
+		growingCopiesEveryStream("$base&TranscodeReasons=ContainerNotSupported") shouldBe true
+		growingCopiesEveryStream("$base&TranscodeReasons=ContainerNotSupported%2CAudioCodecNotSupported") shouldBe false
+		growingCopiesEveryStream("$base&TranscodeReasons=SubtitleCodecNotSupported&x=1") shouldBe false
+		growingStreamUrl("$base&TranscodeReasons=AudioCodecNotSupported", 60_000) shouldBe "$base&TranscodeReasons=AudioCodecNotSupported"
+		growingStreamUrl("$base&TranscodeReasons=ContainerNotSupported", 60_000) shouldBe
+			"$base&TranscodeReasons=ContainerNotSupported&StartTimeTicks=600000000"
+	}
 })

@@ -968,6 +968,13 @@ public class PlaybackController implements PlaybackControllerNotifiable {
             Timber.i("Playing a recording still recording from its start, then %d ms", position);
             // Its length is what the player has of it, never a runtime probed from the half-written file
             if (mVideoManager != null) mVideoManager.setMetaDuration(-1);
+            // The remux reads fast up to where the player is going, then 10x (#253)
+            long expectedMs = growingStartAtLive ? GrowingRecordingKt.growingExpectedMs(item.getStartDate(), LocalDateTime.now()) : 0;
+            long remuxStartMs = GrowingRecordingKt.growingRemuxStartMs(position, growingStartAtLive, expectedMs);
+            if (remuxStartMs > 0 && response.getMediaUrl() != null) {
+                Timber.i("Growing recording: the remux starts reading fast up to %d ms", remuxStartMs);
+                response.setMediaUrl(GrowingRecordingKt.growingStreamUrl(response.getMediaUrl(), remuxStartMs));
+            }
         }
         mCurrentOptions.setMediaSourceId(response.getMediaSource().getId());
 

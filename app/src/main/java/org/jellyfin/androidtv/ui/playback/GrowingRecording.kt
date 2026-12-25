@@ -20,8 +20,8 @@ import java.time.LocalDateTime
  * Three things differ from a finished recording:
  * - PlaybackInfo must not name the item's own media source: that id isn't offered while it
  *   records, and Jellyfin answered NoCompatibleStream (what #229 saw).
- * - The request starts at 0 and the player seeks itself; a start position would make ffmpeg skip
- *   the part before it, which could then not be seeked back to.
+ * - The playlist always starts at 0:00 and the player seeks itself. The stream URL names where
+ *   the player is going only so the remux reads fast up to there (#253, [growingStreamUrl]).
  * - Jellyfin has no runtime for the item, and treats any position it is told on an item without
  *   a runtime as "watched to the end": the first progress report marked the recording watched and
  *   set its position to 0 (checked on 10.11.8). So the reports leave the position out, the stop
@@ -118,3 +118,53 @@ fun growingResumeReady(targetMs: Long, writtenMs: Long, waitedMs: Long): Boolean
  * recording finished is reported as a normal stop instead, which marks it watched.
  */
 fun growingStopPosition(positionMs: Long): Long = if (positionMs >= 60_000L) positionMs else 0L
+
+/*
+ * Where the server's remux starts reading fast (#253). Jellyfin reads the growing file through
+ * its own stream (LiveTv/LiveRecordings/{id}/stream), which can't seek, so `StartTimeTicks` (an
+ * input `-ss`) can't skip anything: ffmpeg logs "could not seek to position" and, with stream
+ * copy, still writes the whole recording from 0:00 into the playlist, so positions stay the
+ * recording's own. What it does change is `-readrate 10`: the part before the start is read at
+ * disk speed and only the part after it at 10x. Checked with Jellyfin's own ffmpeg (7.1.3) and its
+ * remux arguments on a 10 min file: 8 min in was reached in about 1 s instead of 48 s. Without
+ * it a reopen at 24:30 took minutes to get back there (the viewer saw the timeline start over),
+ * and Watch live on a 4 h recording ~27 min. An ffmpeg that throttles the skipped part too is
+ * as slow as before, never slower.
+ *
+ * Only when every stream is copied: a stream ffmpeg encodes (audio Jellyfin converts, video it
+ * transcodes, a subtitle burnt in) loses everything before the start, so the part before it
+ * would play silent or not at all. Jellyfin names why it isn't playing the file as is in the
+ * URL's `TranscodeReasons`; only the container ones leave every stream copied.
+ */
+
+/** Transcode reasons that keep every stream copied (only the container changes). */
+private val GROWING_COPY_REASONS = setOf("ContainerNotSupported", "DirectPlayError")
+
+/** The position (ms) the remux should reach fast: Watch live's live end, else the position. */
+fun growingRemuxStartMs(positionMs: Long, startAtLive: Boolean, expectedMs: Long): Long =
+	(if (startAtLive) expectedMs else positionMs).coerceAtLeast(0)
+
+/**
+ * The growing recording's stream URL with the remux start in it. Jellyfin leaves the start out of
+ * HLS URLs (it seeks by segment there), but its master playlist passes its query on to
+ * `live.m3u8`, which gives it to ffmpeg.
+ */
+fun growingStreamUrl(url: String, remuxStartMs: Long): String {
+	if (remuxStartMs > 0 && !growingCopiesEveryStream(url)) return url
+	val q = url.indexOf('?')
+	val base = if (q < 0) url else url.substring(0, q)
+	val params = if (q < 0) mutableListOf() else url.substring(q + 1).split('&')
+		.filter { it.isNotEmpty() && !it.substringBefore('=').equals("StartTimeTicks", ignoreCase = true) }
+		.toMutableList()
+	if (remuxStartMs > 0) params.add("StartTimeTicks=${remuxStartMs * 10_000}")
+	return if (params.isEmpty()) base else base + "?" + params.joinToString("&")
+}
+
+/** Whether the stream URL's transcode reasons leave every stream copied (none, or container ones). */
+fun growingCopiesEveryStream(url: String): Boolean {
+	val value = url.substringAfter('?', "").split('&')
+		.firstOrNull { it.substringBefore('=').equals("TranscodeReasons", ignoreCase = true) }
+		?.substringAfter('=', "") ?: return true
+	return java.net.URLDecoder.decode(value, "UTF-8").split(',').map { it.trim() }
+		.filter { it.isNotEmpty() }.all { it in GROWING_COPY_REASONS }
+}

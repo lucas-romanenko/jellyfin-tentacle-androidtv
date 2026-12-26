@@ -84,6 +84,17 @@ data class RecordedGroups(
 		get() = shows.sumOf { it.items.size } + movies.size + sports.size + other.size + needsAttention.size
 }
 
+/**
+ * The card the Recordings screen opens on: the one last focused ([card], "<row>:<id>" as in [rows]:
+ * a row's key and its cards), else the one now in its place in that row (it was watched or
+ * deleted), else the very first one.
+ */
+fun recordingCardToFocus(rows: List<Pair<String, List<String>>>, card: String?, index: Int): String? {
+	if (card != null && rows.any { (_, cards) -> card in cards }) return card
+	val row = rows.firstOrNull { (key, cards) -> card?.substringBefore(':') == key && cards.isNotEmpty() }
+	return row?.second?.let { it[index.coerceIn(it.indices)] } ?: rows.firstNotNullOfOrNull { it.second.firstOrNull() }
+}
+
 const val RECENTLY_RECORDED_DAYS = 7L
 
 /**

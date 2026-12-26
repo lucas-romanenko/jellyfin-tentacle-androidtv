@@ -2066,6 +2066,17 @@ data class ActivitySearching(
 	/** Whose it is, when it's someone else's and [ActivityResponse.forNames] is set. */
 	@SerialName("for")
 	val forName: String? = null,
+	/** Set when the checks have found no release at all for days (server #907): "Not found yet". */
+	@SerialName("not_found")
+	val notFound: NotFoundLine? = null,
+)
+
+@Serializable
+data class NotFoundLine(
+	/** "Searched 4 times over 5 days. Nobody has uploaded it yet." */
+	val line: String = "",
+	val checks: Int = 0,
+	val days: Int = 0,
 )
 
 @Serializable

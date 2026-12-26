@@ -231,9 +231,19 @@ class ActivityFragment : Fragment() {
 									DownloadsRow(downloads, forNames)
 								}
 							}
-							if (searching.isNotEmpty()) {
+							// Not found yet (server #907): flagged inside searching, drawn as its own row.
+							val (stillSearching, notFound) = splitNotFound(searching)
+							if (stillSearching.isNotEmpty()) {
 								item(key = "searching") {
-									SearchingRow(searching, forNames) { actionItem = it }
+									SearchingRow("Searching", stillSearching, forNames) { actionItem = it }
+								}
+							}
+							if (notFound.isNotEmpty()) {
+								item(key = "not_found") {
+									SearchingRow(
+										"Not found yet", notFound, forNames,
+										note = "Searched for days, and nobody has uploaded these yet. They download by themselves when they turn up.",
+									) { actionItem = it }
 								}
 							}
 							if (recentlyDownloaded.isNotEmpty()) {
@@ -646,15 +656,29 @@ private fun waitedFor(iso: String?): String {
 }
 
 @Composable
-private fun SearchingRow(searching: List<ActivitySearching>, forNames: Boolean, onOpen: (ActivitySearching) -> Unit) {
+private fun SearchingRow(
+	title: String,
+	searching: List<ActivitySearching>,
+	forNames: Boolean,
+	note: String? = null,
+	onOpen: (ActivitySearching) -> Unit,
+) {
 	Column(modifier = Modifier.focusGroup()) {
 		Text(
-			text = "Searching",
+			text = title,
 			fontSize = 20.sp,
 			fontWeight = FontWeight.Bold,
 			color = Color.White,
-			modifier = Modifier.padding(start = 48.dp, bottom = 12.dp),
+			modifier = Modifier.padding(start = 48.dp, bottom = if (note != null) 4.dp else 12.dp),
 		)
+		note?.let {
+			Text(
+				text = it,
+				fontSize = 13.sp,
+				color = Color.White.copy(alpha = 0.5f),
+				modifier = Modifier.padding(start = 48.dp, bottom = 12.dp),
+			)
+		}
 
 		LazyRow(
 			contentPadding = PaddingValues(horizontal = 48.dp),
@@ -720,7 +744,11 @@ private fun SearchingCard(item: ActivitySearching, forNames: Boolean, onClick: (
 					.padding(horizontal = 6.dp, vertical = 2.dp),
 			) {
 				Text(
-					text = if (waited.isNotBlank()) "Searching \u00b7 $waited" else "Searching",
+					text = when {
+						item.notFound != null -> "Not found yet"
+						waited.isNotBlank() -> "Searching \u00b7 $waited"
+						else -> "Searching"
+					},
 					fontSize = 10.sp,
 					color = Color.White,
 					fontWeight = FontWeight.Bold,
@@ -747,7 +775,16 @@ private fun SearchingCard(item: ActivitySearching, forNames: Boolean, onClick: (
 			overflow = TextOverflow.Ellipsis,
 		)
 
-		item.check?.let { check ->
+		val notFound = item.notFound?.takeIf { it.line.isNotBlank() }
+		if (notFound != null) {
+			Text(
+				text = notFound.line,
+				fontSize = 11.sp,
+				color = Color(0xFFFBBF24),
+				maxLines = 3,
+				overflow = TextOverflow.Ellipsis,
+			)
+		} else item.check?.let { check ->
 			Text(
 				text = check.short,
 				fontSize = 11.sp,
@@ -1057,6 +1094,13 @@ internal fun searchingSubline(item: ActivitySearching, requester: String? = null
 }
 
 /**
+ * (still searching, not found yet): the server flags titles nobody has uploaded for days inside
+ * its searching list (server #907), so older apps keep listing them under Searching.
+ */
+internal fun splitNotFound(searching: List<ActivitySearching>): Pair<List<ActivitySearching>, List<ActivitySearching>> =
+	searching.partition { it.notFound == null }
+
+/**
  * Who a card is for: "for <name>" when the server names other people's items
  * ([ActivityResponse.forNames]) and this one has a `for`; nothing for the viewer's own. An older
  * server names nobody: then the requester it sends (Searching only) shows as before.
@@ -1182,8 +1226,18 @@ private fun SearchingActionsPanel(
 				item.episode.takeIf { it.isNotBlank() },
 				waitedFor(item.waitingSince).takeIf { it.isNotBlank() }?.let { "searching for $it" },
 			).joinToString(" · ")
-			Text(text = "In $arr — no usable release yet" + if (sub.isNotBlank()) " ($sub)" else "",
-				fontSize = 14.sp, color = Color.White.copy(alpha = 0.6f))
+			val notFound = item.notFound?.takeIf { it.line.isNotBlank() }
+			if (notFound != null) {
+				Text(text = notFound.line + if (item.episode.isNotBlank()) " (${item.episode})" else "",
+					fontSize = 14.sp, color = Color.White.copy(alpha = 0.6f))
+				Spacer(modifier = Modifier.height(6.dp))
+				Text(text = "To keep waiting, do nothing: it downloads by itself when it turns up." +
+						if (onDisk == 0) " Or cancel the request below." else "",
+					fontSize = 13.sp, color = Color.White.copy(alpha = 0.5f))
+			} else {
+				Text(text = "In $arr — no usable release yet" + if (sub.isNotBlank()) " ($sub)" else "",
+					fontSize = 14.sp, color = Color.White.copy(alpha = 0.6f))
+			}
 			if (isShow) {
 				Spacer(modifier = Modifier.height(6.dp))
 				Text(
@@ -1319,9 +1373,11 @@ private fun SearchingActionsPanel(
 					Text(
 						when {
 							armed && onDisk > 0 -> "Press again: delete the show and all $onDisk episode${if (onDisk == 1) "" else "s"}"
+							armed && item.notFound != null -> "Press again: cancel and remove from $arr"
 							armed && isShow -> "Press again: delete series + folder"
 							armed -> "Press again: delete movie + folder"
 							onDisk > 0 -> "Delete whole show ($onDisk on disk)"
+							item.notFound != null -> "Cancel request"
 							else -> "Remove from $arr"
 						}
 					)

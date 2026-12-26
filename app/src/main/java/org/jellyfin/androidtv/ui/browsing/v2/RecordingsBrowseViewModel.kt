@@ -81,8 +81,14 @@ class RecordingsBrowseViewModel(
 	private val _focusedItem = MutableStateFlow<RecordingFocus?>(null)
 	val focusedItem: StateFlow<RecordingFocus?> = _focusedItem.asStateFlow()
 
+	/** The card last focused in the rows (its key and place in its row), and on a show's page: for the way back. */
+	var lastCard: String? = null
+	var lastCardIndex = 0
+	var lastShowItem: UUID? = null
+
+	/** Opens the screen, or comes back to it from a recording's page or the player: read anew, a show's page stays open. */
 	fun initialize() {
-		_uiState.value = RecordingsBrowseUiState(isLoading = true)
+		_uiState.update { it.copy(isLoading = true) }
 		_focusedItem.value = null
 		loadAll()
 	}
@@ -95,6 +101,7 @@ class RecordingsBrowseViewModel(
 	}
 
 	fun openShow(title: String?) {
+		lastShowItem = null
 		_uiState.update { it.copy(openShow = title) }
 	}
 

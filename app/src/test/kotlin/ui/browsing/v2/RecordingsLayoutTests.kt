@@ -172,4 +172,17 @@ class RecordingsLayoutTests : FunSpec({
 		// A kid's Home "Schedule" button (none expected) still opens what they may see
 		openingRecordingsTab("SCHEDULED", canManage = false) shouldBe RecordingsTab.RECORDED
 	}
+
+	test("back on the screen, focus returns to the card the person left") {
+		val rows = listOf("recordingNow" to emptyList(), "recentlyRecorded" to listOf("recentlyRecorded:a", "recentlyRecorded:b"), "show" to listOf("show:News"), "sports" to listOf("sports:a", "sports:b", "sports:c"))
+		recordingCardToFocus(rows, "sports:c", 2) shouldBe "sports:c"
+		recordingCardToFocus(rows, "show:News", 0) shouldBe "show:News"
+		// Watched or deleted meanwhile: the one now in its place, the last one at the row's end
+		recordingCardToFocus(rows, "sports:x", 1) shouldBe "sports:b"
+		recordingCardToFocus(rows, "sports:x", 9) shouldBe "sports:c"
+		// Its row is gone, or the screen opens for the first time: the first card
+		recordingCardToFocus(rows, "movies:x", 1) shouldBe "recentlyRecorded:a"
+		recordingCardToFocus(rows, null, 0) shouldBe "recentlyRecorded:a"
+		recordingCardToFocus(emptyList(), "sports:c", 2).shouldBeNull()
+	}
 })

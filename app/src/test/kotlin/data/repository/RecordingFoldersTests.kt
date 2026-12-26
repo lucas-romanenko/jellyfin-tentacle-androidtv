@@ -102,6 +102,18 @@ class RecordingFoldersTests : FunSpec({
 		}
 	}
 
+	test("a Movies library Jellyfin also records films into keeps its own page") {
+		// Jellyfin 10.11.8 with the movie recording path set to the library's folder
+		val shared = """{"Items":[{"Id":"0000000000000000000000000000aa02","Name":"Movies","Type":"CollectionFolder","CollectionType":"movies","IsFolder":true,"ServerId":"s"},{"Id":"0000000000000000000000000000aa01","Name":"Recordings","Type":"CollectionFolder","IsFolder":true,"ServerId":"s"}],"TotalRecordCount":2,"StartIndex":0}"""
+		FakeJellyfin(200, shared).use { server ->
+			val repo = repo(server)
+			runBlocking { withTimeout(10_000) { repo.recordingFolderIds.first { it.isNotEmpty() } } }
+
+			repo.isRecordingFolder(recordings) shouldBe true
+			repo.isRecordingFolder(movies) shouldBe false
+		}
+	}
+
 	test("it asks for the signed-in user's recording folders") {
 		val user = "0000000000000000000000000000bb01".toUUID()
 		FakeJellyfin(200, folders).use { server ->

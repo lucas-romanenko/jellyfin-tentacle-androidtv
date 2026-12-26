@@ -124,8 +124,29 @@ private fun released(item: BaseItemDto): Long? =
 	item.premiereDate?.toLocalDate()?.toEpochDay()
 		?: item.productionYear?.let { java.time.LocalDate.of(it, 1, 1).toEpochDay() }
 
-/** A channel number as a sortable value: "5.1" → 5.1; none or not a number = null. */
-private fun channelNumber(item: BaseItemDto): Double? = item.number?.trim()?.toDoubleOrNull()
+/** A channel number as its whole-number parts ("5.10" → 5, 10), compared part by part: 5.2 before 5.10. */
+private class ChannelNumber(val parts: List<Long>) : Comparable<ChannelNumber> {
+	override fun compareTo(other: ChannelNumber): Int {
+		for (i in 0 until minOf(parts.size, other.parts.size)) {
+			val c = parts[i].compareTo(other.parts[i])
+			if (c != 0) return c
+		}
+		return parts.size.compareTo(other.parts.size)
+	}
+
+	override fun equals(other: Any?): Boolean = other is ChannelNumber && parts == other.parts
+	override fun hashCode(): Int = parts.hashCode()
+}
+
+private val CHANNEL_NUMBER_SPLIT = Regex("[.\\-\\s]+")
+
+/** "5.1", "5-1" and "5 1" are the same subchannel; none or not a number = null (listed last). */
+private fun channelNumber(item: BaseItemDto): ChannelNumber? {
+	val text = item.number?.trim().orEmpty()
+	if (text.isEmpty()) return null
+	val parts = text.split(CHANNEL_NUMBER_SPLIT).map { it.toLongOrNull() ?: return null }
+	return ChannelNumber(parts)
+}
 
 /** A title with its sort name and sort value, worked out once (a sort compares each many times). */
 private class Keyed<T : Comparable<T>>(val item: BaseItemDto, val name: String, val value: T?)

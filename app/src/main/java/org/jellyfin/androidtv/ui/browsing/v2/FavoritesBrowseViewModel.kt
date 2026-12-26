@@ -149,7 +149,11 @@ class FavoritesBrowseViewModel(
 			val rows = favoriteRows(items, channels)
 			val ids = favoriteIds(rows)
 			val focused = lastFocusedId
-			val refocus = if (focused != null && focused in shownIds && focused !in ids) {
+			// The focused card went: a title unstarred elsewhere, or the "See all" card of a row now 20 or fewer
+			val cardGone = focused != null && focused in shownIds && focused !in ids
+			val seeAllGone = focused != null && lastFocusedKind != null && focused == seeAllKey(lastFocusedKind!!) &&
+				rows.none { it.kind == lastFocusedKind && hasSeeAll(it) }
+			val refocus = if (cardGone || seeAllGone) {
 				favoriteFocusTarget(rows, focused, lastFocusedKind, lastFocusedIndex)
 			} else null
 			shownIds = ids

@@ -152,9 +152,13 @@ class FavoritesBrowseFragment : Fragment() {
 								val me = sessionRepository.currentSession.value?.userId
 								if (me != null && data.userId != me) return@collect
 								val changes = data.userDataList.map { it.itemId.toString() to it.isFavorite }
-								// While a page shows "Not watched yet", a title watched elsewhere leaves it
-								val watchedChange = viewModel.page.value?.notWatched == true &&
-									data.userDataList.any { it.itemId.toString() in viewModel.shownIds }
+								// While a page shows "Not watched yet", a title watched elsewhere leaves it. A show's
+								// change comes as its episode and season, not the show: any change counts there.
+								val page = viewModel.page.value
+								val watchedChange = page?.notWatched == true && (
+									page.kind == FavoriteRowKind.SHOWS ||
+										data.userDataList.any { it.itemId.toString() in viewModel.shownIds }
+									)
 								if (favoritesChanged(viewModel.shownIds, changes) || watchedChange) refreshSoon(FAVORITE_SETTLE_MS)
 							}
 						} catch (e: CancellationException) {
@@ -568,6 +572,26 @@ class FavoritesBrowseFragment : Fragment() {
 						}
 					}
 				}
+			}
+		}
+
+		// The focused title left the grid (watched with "Not watched yet" on, unstarred, a live update):
+		// focus the title now in its place, else the first chip. Read in composition, before the card goes.
+		val previous = remember { arrayOf(shown) }
+		val gridHadFocus = remember(shown) { gridHasFocus }
+		LaunchedEffect(shown) {
+			val before = previous[0]
+			previous[0] = shown
+			val focused = viewModel.pageFocusedId ?: return@LaunchedEffect
+			if (!gridHadFocus || shown.any { it.id.toString() == focused }) return@LaunchedEffect
+			val index = before.indexOfFirst { it.id.toString() == focused }
+			if (index < 0) return@LaunchedEffect
+			val target = shown.getOrNull(index.coerceAtMost(shown.size - 1))?.id?.toString()
+			if (target != null) {
+				viewModel.pageFocusedId = target
+				cardFocus.getOrPut(target) { FocusRequester() }.requestFocusSettled(isFocused = { gridHasFocus })
+			} else {
+				runCatching { firstChipFocus.requestFocus() }
 			}
 		}
 

@@ -103,6 +103,11 @@ class FavoritesPageTests : FunSpec({
 		names(favoritePageItems(FavoriteRowKind.CHANNELS, list, FavoriteSort.SHORTEST, false)) shouldContainExactly listOf("CBC", "CTV", "TSN", "Event")
 	}
 
+	test("channels: subchannels by their parts (9.2 before 9.10), 7-1 the same as 7.1") {
+		val list = listOf(channel("Ten", "9.10"), channel("Two", "9.2"), channel("One", "9.1"), channel("Seven", "7-1"), channel("Nine", "9"))
+		names(favoritePageItems(FavoriteRowKind.CHANNELS, list, FavoriteSort.CHANNEL_NUMBER, false)) shouldContainExactly listOf("Seven", "Nine", "One", "Two", "Ten")
+	}
+
 	test("Back from the page: focus on the row's See all card while the row is still long") {
 		val long = favoriteRows(List(21) { film("F$it") }, emptyList())
 		favoriteFocusTarget(long, seeAllKey(FavoriteRowKind.MOVIES), FavoriteRowKind.MOVIES, 0) shouldBe seeAllKey(FavoriteRowKind.MOVIES)

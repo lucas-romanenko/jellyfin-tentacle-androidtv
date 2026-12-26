@@ -221,12 +221,19 @@ data class WatchedMark(val id: String, val played: Boolean, val position: Long)
  * elsewhere, and the 2 GB Sony shouldn't reload for them). Films: a shown film's watched mark
  * flipped. Shows: the show's own mark flipped, or an episode was just watched to the end
  * (Jellyfin reports the episode, not the show; a finished episode is played at position 0).
+ * [reported] holds the last mark the event stream gave per title: while a reload is still on its
+ * way the rows are old, so a title flipped back to its old mark must compare with the newer one.
  */
-fun notWatchedChanged(kind: FavoriteRowKind, rowItems: List<BaseItemDto>, marks: List<WatchedMark>): Boolean {
+fun notWatchedChanged(
+	kind: FavoriteRowKind,
+	rowItems: List<BaseItemDto>,
+	marks: List<WatchedMark>,
+	reported: Map<String, Boolean> = emptyMap(),
+): Boolean {
 	if (!offersNotWatched(kind)) return false
 	val shown = rowItems.associateBy({ it.id.toString() }, { it.userData?.played == true })
 	return marks.any { mark ->
-		val played = shown[mark.id]
+		val played = shown[mark.id]?.let { reported[mark.id] ?: it }
 		when {
 			played != null -> played != mark.played
 			kind == FavoriteRowKind.SHOWS -> mark.played && mark.position == 0L

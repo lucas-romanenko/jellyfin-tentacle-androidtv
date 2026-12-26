@@ -178,7 +178,8 @@ fun LiveTvGuideFragment.guideChoicesFor(program: BaseItemDto, canManage: Boolean
 		timerId = program.timerId,
 		seriesTimerId = program.seriesTimerId,
 		isSeries = guideProgrammeHasEpisodes(program.isSeries, program.isMovie),
-		catchUpDays = catchUp.daysFor(program.channelId),
+		// A "No program data" filler (a folder) has nothing to replay
+		catchUpDays = if (program.type == org.jellyfin.sdk.model.api.BaseItemKind.FOLDER) null else catchUp.daysFor(program.channelId),
 	)
 }
 

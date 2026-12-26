@@ -474,10 +474,7 @@ private fun DownloadCard(download: ActivityDownload, forNames: Boolean) {
 			overflow = TextOverflow.Ellipsis,
 		)
 
-		val subtitle = buildList {
-			if (download.quality.isNotBlank()) add(download.quality)
-			if (download.sizeRemaining.isNotBlank()) add(download.sizeRemaining)
-		}.joinToString(" \u2022 ")
+		val subtitle = downloadSubline(download)
 
 		if (subtitle.isNotBlank()) {
 			Text(
@@ -1105,6 +1102,13 @@ internal fun splitNotFound(searching: List<ActivitySearching>): Pair<List<Activi
  * ([ActivityResponse.forNames]) and this one has a `for`; nothing for the viewer's own. An older
  * server names nobody: then the requester it sends (Searching only) shows as before.
  */
+/** Quality, size left and, while it runs, the speed (#908): "1080p • 3.7 GB • 7.0 MB/s". */
+internal fun downloadSubline(download: ActivityDownload): String = listOf(
+	download.quality,
+	download.sizeRemaining,
+	download.speed,
+).filter { it.isNotBlank() }.joinToString(" \u2022 ")
+
 internal fun forLabel(forNames: Boolean, forName: String?, requestedBy: String? = null): String? =
 	if (forNames) forName?.takeIf { it.isNotBlank() }?.let { "for $it" }
 	else requestedBy?.takeIf { it.isNotBlank() }

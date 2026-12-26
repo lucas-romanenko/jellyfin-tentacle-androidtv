@@ -2179,6 +2179,8 @@ data class ActivityDownload(
 	@SerialName("size_remaining")
 	val sizeRemaining: String = "",
 	val eta: String = "",
+	/** "7.1 MB/s" while it's really downloading, else "" (server #908). */
+	val speed: String = "",
 	val quality: String = "",
 	val episode: String = "",
 	/** Whose it is, when it's someone else's and [ActivityResponse.forNames] is set. */

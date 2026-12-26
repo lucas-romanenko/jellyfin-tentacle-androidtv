@@ -42,7 +42,8 @@ class TentacleSubtitleWatch {
 	/** The person picked None in this play: nothing turns on by itself any more. */
 	var turnedOff = false
 	var announced = false
-	var fetching = false
+	/** Languages a Get / Get another is running for. */
+	val fetching = mutableSetOf<String>()
 
 	/** The language a reopen for a new subtitle is waiting or under way for: never a second one. */
 	var reopeningLanguage: String? = null
@@ -73,7 +74,7 @@ class TentacleSubtitleWatch {
 		asked.clear()
 		turnedOff = false
 		announced = false
-		fetching = false
+		fetching.clear()
 		reopeningLanguage = null
 		lastWorking = false
 	}
@@ -199,16 +200,21 @@ private fun PlaybackController.fetchTentacleSubtitle(language: String, another: 
 	val watch = tentacleSubs
 	val id = currentlyPlayingItem?.id ?: return
 	val name = watch.prefs?.name(language) ?: language
-	if (watch.fetching) return toast(context.getString(R.string.tentacle_subs_still_looking, name))
-	watch.fetching = true
+	val key = languageKey(language) ?: language
+	if (key in watch.fetching) return toast(context.getString(R.string.tentacle_subs_still_looking, name))
+	watch.fetching += key
 	toast(context.getString(if (another) R.string.tentacle_subs_looking_another else R.string.tentacle_subs_looking, name))
 	val showingIndex = subtitleStreamIndex
 	val choice = watch.choice
 	val showingPath = currentMediaSource?.mediaStreams?.firstOrNull { it.type == MediaStreamType.SUBTITLE && it.index == showingIndex }?.path
+	// The files beside the title in that language before the fetch: the new one is none of them
+	val pathsBefore = currentMediaSource?.mediaStreams.orEmpty()
+		.filter { it.type == MediaStreamType.SUBTITLE && it.isExternal && sameLanguage(it.language, language) }
+		.mapNotNull { it.path }.toSet()
 	fragment.lifecycleScope.launch {
 		val result = tentacle().getAnotherSubtitle(id, language)
 		if (watch.itemId != id) return@launch
-		watch.fetching = false
+		watch.fetching -= key
 		when (result) {
 			SubtitleFetchResult.FOUND -> {
 				// Jellyfin is looking at the title again: its file beside the title in that language
@@ -219,8 +225,9 @@ private fun PlaybackController.fetchTentacleSubtitle(language: String, another: 
 						// A file other than the one showing at once; the one showing (Tentacle replaced
 						// its own file in place) only after Jellyfin had time to list a new name
 						val external = inLanguage.filter { it.isExternal }
-						(external.firstOrNull { showingPath != null && it.path != showingPath }
-							?: external.firstOrNull().takeIf { attempt >= 2 })?.toSubTrack()
+						(external.firstOrNull { it.path != null && it.path !in pathsBefore }
+							?: (external.firstOrNull { showingPath != null && it.path == showingPath } ?: external.firstOrNull())
+								.takeIf { attempt >= 2 })?.toSubTrack()
 					} else {
 						(inLanguage.firstOrNull { it.isExternal } ?: inLanguage.firstOrNull())?.toSubTrack()
 					}
@@ -334,7 +341,14 @@ fun PlaybackController.onTentacleSubtitlesStart(item: BaseItemDto?) {
 		val repo = tentacle()
 		// Asked once per server and kept; also when the app opened straight onto this title
 		if (!repo.checkAvailable()) return@launch
-		val prefs = repo.getSubtitlePrefs() ?: return@launch
+		// A slow answer (3 s) isn't the end: three tries
+		var prefs: SubtitlePrefs? = null
+		for (attempt in 0 until 3) {
+			prefs = repo.getSubtitlePrefs()
+			if (prefs != null || watch.itemId != id) break
+			delay(3_000)
+		}
+		if (prefs == null || watch.itemId != id) return@launch
 		watch.prefs = prefs
 		if (watch.itemId == id) fragment?.leanbackOverlayFragment?.playerGlue?.showSubtitleAction()
 		follow(id, prefs)

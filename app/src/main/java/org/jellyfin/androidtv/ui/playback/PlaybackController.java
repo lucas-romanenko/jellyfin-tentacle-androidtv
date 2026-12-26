@@ -922,7 +922,8 @@ public class PlaybackController implements PlaybackControllerNotifiable {
                     reopenSubtitleFor = null;
                     String subtitlePath = reopenSubtitlePath;
                     reopenSubtitlePath = null;
-                    if (subtitleLanguage != null && internalOptions.getSubtitleStreamIndex() != null) {
+                    // (not after the H1 skip above set -1: that stands)
+                    if (subtitleLanguage != null && internalOptions.getSubtitleStreamIndex() != null && internalOptions.getSubtitleStreamIndex() >= 0) {
                         Integer fixed = TentacleSubtitlesPlayer.subtitleIndexIn(internalResponse.getMediaSource(),
                                 internalOptions.getSubtitleStreamIndex(), subtitleLanguage, subtitlePath);
                         if (fixed == null && mFragment != null && mFragment.getContext() != null)
@@ -1388,9 +1389,6 @@ public class PlaybackController implements PlaybackControllerNotifiable {
         // The same version of the title (one with several): buildExoPlayerOptions otherwise falls
         // back to the item's first source once the stream is stopped
         final String sourceId = getCurrentMediaSource() != null ? getCurrentMediaSource().getId() : null;
-        reopenSubtitleLanguage = language;
-        reopenSubtitlePath = path;
-        reopenSubtitleFor = getCurrentlyPlayingItem() != null ? getCurrentlyPlayingItem().getId() : null;
         StreamInfo current = mCurrentStreamInfo;
         BaseItemDto item = getCurrentlyPlayingItem();
         final long position = stopToReopen();
@@ -1399,11 +1397,11 @@ public class PlaybackController implements PlaybackControllerNotifiable {
             reportingHelper.getValue().stopEncoding(mFragment, item, current);
             startSpinner();
             reportingHelper.getValue().whenStopReported(mFragment, () -> {
-                if (mFragment != null && mPlaybackState == PlaybackState.IDLE) playReopen(position, index, userPicked, sourceId);
+                if (mFragment != null && mPlaybackState == PlaybackState.IDLE) playReopen(position, index, userPicked, sourceId, language, path);
                 else clearReopenSubtitle();  // another play won meanwhile: it keeps its own subtitle
             });
         } else {
-            playReopen(position, index, userPicked, sourceId);
+            playReopen(position, index, userPicked, sourceId, language, path);
         }
         return true;
     }
@@ -1416,8 +1414,13 @@ public class PlaybackController implements PlaybackControllerNotifiable {
 
     // The subtitle number is set only now, when this reopen plays: a play that won meanwhile
     // never gets it
-    private void playReopen(long position, int index, boolean userPicked, @Nullable String sourceId) {
+    private void playReopen(long position, int index, boolean userPicked, @Nullable String sourceId,
+                            @NonNull String language, @Nullable String path) {
         if (mCurrentOptions != null) mCurrentOptions.setSubtitleStreamIndex(index);
+        // Only this play's answer looks the language up (playInternal)
+        reopenSubtitleLanguage = language;
+        reopenSubtitlePath = path;
+        reopenSubtitleFor = getCurrentlyPlayingItem() != null ? getCurrentlyPlayingItem().getId() : null;
         reopenNotPicked = !userPicked;
         if (!userPicked) subtitlePickedFor = null;
         reopenSourceId = sourceId;

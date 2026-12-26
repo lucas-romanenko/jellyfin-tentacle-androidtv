@@ -2,6 +2,7 @@ package org.jellyfin.androidtv.data.repository
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -15,7 +16,9 @@ import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import org.jellyfin.androidtv.auth.repository.SessionRepository
 import org.jellyfin.androidtv.auth.repository.UserRepository
+import org.jellyfin.androidtv.ui.playback.rethrowIfCancelled
 import org.jellyfin.sdk.api.client.ApiClient
+import org.jellyfin.sdk.api.client.exception.InvalidStatusException
 import org.jellyfin.sdk.api.client.extensions.liveTvApi
 import org.jellyfin.sdk.api.client.extensions.userViewsApi
 import org.jellyfin.sdk.model.api.BaseItemDto
@@ -41,6 +44,35 @@ interface UserViewsRepository {
 	fun allowGridView(collectionType: CollectionType?): Boolean
 }
 
+/**
+ * What [load] gives, asked again when the server didn't answer: these lists are kept until the
+ * user changes, so one failed request left the libraries menu empty until the app was restarted.
+ * [empty] stands in meanwhile. An answer that refuses (4xx) is final.
+ */
+internal fun <T> untilLoaded(
+	what: String,
+	empty: T,
+	firstWaitMs: Long = 2_000L,
+	maxWaitMs: Long = 300_000L,
+	load: suspend () -> T,
+): Flow<T> = flow {
+	var wait = firstWaitMs
+	while (true) {
+		val result = runCatching { load() }
+		val error = result.exceptionOrNull()
+		if (error == null) {
+			emit(result.getOrThrow())
+			return@flow
+		}
+		error.rethrowIfCancelled()
+		Timber.w(error, "Failed to get %s", what)
+		if (wait == firstWaitMs) emit(empty)
+		if (error is InvalidStatusException && error.status in 400..499) return@flow
+		delay(wait)
+		wait = (wait * 2).coerceAtMost(maxWaitMs)
+	}
+}
+
 class UserViewsRepositoryImpl(
 	private val api: ApiClient,
 	private val sessionRepository: SessionRepository,
@@ -55,14 +87,9 @@ class UserViewsRepositoryImpl(
 
 	override val views: Flow<Collection<BaseItemDto>> = sessionChange
 		.flatMapLatest {
-			flow {
-				try {
-					val views by api.userViewsApi.getUserViews(includeHidden = false)
-					emit(views.items.filter { isSupported(it.collectionType) })
-				} catch (err: Exception) {
-					Timber.e(err, "Failed to get user views")
-					emit(emptyList())
-				}
+			untilLoaded("user views", emptyList()) {
+				val views by api.userViewsApi.getUserViews(includeHidden = false)
+				views.items.filter { isSupported(it.collectionType) }
 			}.flowOn(Dispatchers.IO)
 		}
 		.combine(userRepository.currentUser) { views, user ->
@@ -74,30 +101,18 @@ class UserViewsRepositoryImpl(
 
 	override val allViews: Flow<Collection<BaseItemDto>> = sessionChange
 		.flatMapLatest {
-			flow {
-				try {
-					val views by api.userViewsApi.getUserViews(includeHidden = true)
-					val filteredViews = views.items
-						.filter { isSupported(it.collectionType) }
-					emit(filteredViews)
-				} catch (err: Exception) {
-					Timber.e(err, "Failed to get all user views")
-					emit(emptyList())
-				}
+			untilLoaded("all user views", emptyList()) {
+				val views by api.userViewsApi.getUserViews(includeHidden = true)
+				views.items.filter { isSupported(it.collectionType) }
 			}
 		}.flowOn(Dispatchers.IO).shareIn(scope, SharingStarted.Lazily, replay = 1)
 
 	override val recordingFolderIds: StateFlow<Set<UUID>> = sessionChange
 		.flatMapLatest { session ->
-			flow {
-				try {
-					val folders by api.liveTvApi.getRecordingFolders(userId = session.userId)
-					emit(folders.items.map { it.id }.toSet())
-				} catch (err: Exception) {
-					// No Live TV, or the server can't say: every library opens as before.
-					Timber.w(err, "Failed to get the recording folders")
-					emit(emptySet())
-				}
+			// No Live TV, or the server can't say: every library opens as before.
+			untilLoaded("the recording folders", emptySet()) {
+				val folders by api.liveTvApi.getRecordingFolders(userId = session.userId)
+				folders.items.map { it.id }.toSet()
 			}
 		}.flowOn(Dispatchers.IO).stateIn(scope, SharingStarted.Eagerly, emptySet())
 

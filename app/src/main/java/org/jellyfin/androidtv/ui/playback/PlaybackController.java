@@ -158,6 +158,8 @@ public class PlaybackController implements PlaybackControllerNotifiable {
     // subtitle the server must draw onto a remote source's picture used (H1).
     @Nullable
     private UUID subtitlePickedFor;
+    // Subtitles Tentacle gets ready for the playing title (#251, TentacleSubtitlesPlayer.kt)
+    public final TentacleSubtitleWatch tentacleSubs = new TentacleSubtitleWatch();
     // The current stream advanced at least once; before that, a server stream may still be
     // preparing, and is waited for in place up to SERVER_START_WAITS times per item (H1).
     private boolean streamHasPlayed = false;
@@ -1087,6 +1089,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
             mVideoManager.setMediaStreamInfo(subtitleApi, response, growingRecording && !growingStartAtLive);
         }
         if (isLiveTv) startLiveStallWatch();
+        TentacleSubtitlesPlayer.onTentacleSubtitlesStart(this, item);
 
         PlaybackControllerHelperKt.applyMediaSegments(this, item, () -> {
             // The player may have closed while the segments loaded (Back right after tuning)
@@ -1341,6 +1344,18 @@ public class PlaybackController implements PlaybackControllerNotifiable {
      * Stops this stream so that it can be opened again, and gives the position to play from: where
      * it was, or where a recording still recording was still going (GrowingRecording.kt).
      */
+    /**
+     * Open the playing title again where it is, with subtitle [index]: one Tentacle added after
+     * it opened (#251), which the open stream doesn't carry.
+     */
+    public void reopenWithSubtitle(int index) {
+        if (mCurrentOptions == null || !hasFragment() || mCurrentStreamInfo == null) return;
+        long position = stopToReopen();
+        burningSubs = false;
+        mCurrentOptions.setSubtitleStreamIndex(index);
+        play(position, index);
+    }
+
     long stopToReopen() {
         long target = GrowingRecordingKt.growingTargetMs(isGoingLive(), growingSeekPendingMs);
         stop();

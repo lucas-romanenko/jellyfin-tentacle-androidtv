@@ -21,8 +21,15 @@ app version 7 times.
 - **Home rows**: which rows, their order and each row's picture style (poster or wide), and the
   navbar buttons: the person's home layout in Tentacle, live on every TV.
 - **The hero** (the banner at the top of Home): its content, from Tentacle's home settings.
-- **Subtitle and audio languages**: the person's Jellyfin settings. During playback the player's
-  own track picker still switches tracks.
+- **Subtitle and audio languages**: the person's languages and when subtitles show (off, always,
+  only when the sound isn't in their language), on their Subtitles & skipping page in Tentacle.
+  During playback the player's own track picker still switches tracks.
+- **Subtitles for streamed titles** (#251): a streamed title carries no subtitles, so Tentacle gets
+  the person's languages ready while it plays. The CC button shows on every Tentacle title; its menu
+  says "English: getting ready (34%)…" meanwhile, and the subtitle turns on by itself when it
+  arrives if the person's choice says so (or they picked it while it was getting ready). "Get
+  English subtitles" asks for one when nothing is on the way; "Subtitles wrong? Get another" swaps
+  the one showing for the next from the subtitle site. Downloaded titles get the same menu.
 - **Kids**: Tentacle's kids profiles. The TV no longer has its own rating blocks.
 
 ## Fixed on every TV

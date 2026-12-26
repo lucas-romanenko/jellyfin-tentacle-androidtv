@@ -1436,6 +1436,66 @@ class TentacleRepository(
 			}
 		}
 
+	/** The person's subtitle languages and when to show them (Tentacle → Subtitles & skipping); null if unknown. */
+	suspend fun getSubtitlePrefs(): org.jellyfin.androidtv.ui.playback.SubtitlePrefs? = withContext(Dispatchers.IO) {
+		try {
+			statusClient.newCall(Request.Builder().url(buildUrl("/TentacleSubs/Prefs")).get().build()).execute().use { response ->
+				if (!response.isSuccessful) null
+				else org.jellyfin.androidtv.ui.playback.tentacleSubtitlePrefs(response.body?.string())
+			}
+		} catch (e: Exception) {
+			Timber.d(e, "Subtitle choice unavailable")
+			null
+		}
+	}
+
+	/** Where Tentacle is with [itemId]'s subtitles (#251); null if unknown. */
+	suspend fun getSubtitleStatus(itemId: java.util.UUID): org.jellyfin.androidtv.ui.playback.SubtitleStatus? =
+		withContext(Dispatchers.IO) {
+			try {
+				statusClient.newCall(Request.Builder().url(buildUrl("/TentacleSubs/Status/$itemId")).get().build()).execute().use { response ->
+					if (!response.isSuccessful) null
+					else org.jellyfin.androidtv.ui.playback.tentacleSubtitleStatus(response.body?.string())
+				}
+			} catch (e: Exception) {
+				Timber.d(e, "Subtitle status unavailable")
+				null
+			}
+		}
+
+	/**
+	 * A [language] subtitle for [itemId] from a subtitle site, lined up with the sound: the best
+	 * one, or the next one after the one there ("Subtitles wrong? Get another"). Answers once it is
+	 * in place, which can take minutes (Tentacle may read the title's sound first).
+	 */
+	suspend fun getAnotherSubtitle(itemId: java.util.UUID, language: String): SubtitleFetchResult = withContext(Dispatchers.IO) {
+		try {
+			val body = kotlinx.serialization.json.buildJsonObject { put("language", kotlinx.serialization.json.JsonPrimitive(language)) }.toString()
+				.toRequestBody("application/json".toMediaType())
+			subtitleClient.newCall(Request.Builder().url(buildUrl("/TentacleSubs/Another/$itemId")).post(body).build()).execute().use { response ->
+				when {
+					response.isSuccessful -> SubtitleFetchResult.FOUND
+					response.code == 404 -> SubtitleFetchResult.NONE_FOUND
+					else -> SubtitleFetchResult.FAILED
+				}
+			}
+		} catch (e: Exception) {
+			Timber.w(e, "Subtitle fetch failed")
+			SubtitleFetchResult.FAILED
+		}
+	}
+
+	// Tentacle answers a subtitle fetch once the file is in place (the plugin waits 20 min)
+	private val subtitleClient: OkHttpClient by lazy {
+		httpClient.newBuilder()
+			.callTimeout(20, java.util.concurrent.TimeUnit.MINUTES)
+			.readTimeout(20, java.util.concurrent.TimeUnit.MINUTES)
+			.build()
+	}
+
+	/** Whether the Tentacle plugin answered on this server (no request: what is known now). */
+	val isKnownAvailable: Boolean get() = isAvailable
+
 	/** What is broken right now, in plain words per area (livetv, requests, library); null if unknown. */
 	suspend fun getFamilyStatus(): FamilyStatus? = withContext(Dispatchers.IO) {
 		try {
@@ -2216,3 +2276,6 @@ data class TentacleNotification(
 	@SerialName("for")
 	val forName: String? = null,
 )
+
+/** What a subtitle fetch from Tentacle came to. */
+enum class SubtitleFetchResult { FOUND, NONE_FOUND, FAILED }

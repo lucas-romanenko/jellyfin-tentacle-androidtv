@@ -1153,4 +1153,19 @@
     <string name="lbl_play_from_start">Play from start</string>
     <string name="lbl_jump_to_live">Jump to live</string>
     <string name="msg_removed_from_continue_watching">Removed from Continue Watching</string>
+    <!-- Subtitles Tentacle gets ready for the playing title (#251); %1$s is a language ("English") -->
+    <string name="tentacle_subs_getting">%1$s: getting ready…</string>
+    <string name="tentacle_subs_getting_percent">%1$s: getting ready (%2$d%%)…</string>
+    <string name="tentacle_subs_get">Get %1$s subtitles</string>
+    <string name="tentacle_subs_another">Subtitles wrong? Get another</string>
+    <string name="tentacle_subs_turn_on_when_ready">%1$s subtitles turn on by themselves when they\'re ready.</string>
+    <string name="tentacle_subs_getting_ready_note">Getting %1$s subtitles ready. They turn on by themselves.</string>
+    <string name="tentacle_subs_looking">Looking for %1$s subtitles…</string>
+    <string name="tentacle_subs_looking_another">Looking for other %1$s subtitles…</string>
+    <string name="tentacle_subs_still_looking">Still looking for %1$s subtitles…</string>
+    <string name="tentacle_subs_in">%1$s subtitles are in.</string>
+    <string name="tentacle_subs_in_reopen">%1$s subtitles are in. Start the title again to see them.</string>
+    <string name="tentacle_subs_none">No %1$s subtitles were found for this title.</string>
+    <string name="tentacle_subs_none_other">No other %1$s subtitles were found for this title.</string>
+    <string name="tentacle_subs_failed">Tentacle couldn\'t get subtitles right now. Try again in a minute.</string>
 </resources>

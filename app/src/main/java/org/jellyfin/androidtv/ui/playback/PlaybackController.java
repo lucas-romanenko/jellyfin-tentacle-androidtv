@@ -160,6 +160,11 @@ public class PlaybackController implements PlaybackControllerNotifiable {
     private UUID subtitlePickedFor;
     // Subtitles Tentacle gets ready for the playing title (#251, TentacleSubtitlesPlayer.kt)
     public final TentacleSubtitleWatch tentacleSubs = new TentacleSubtitleWatch();
+    // The language reopenWithSubtitle opens: its index is looked up again in the new answer
+    @Nullable
+    private String reopenSubtitleLanguage;
+    @Nullable
+    private UUID reopenSubtitleFor;
     // The current stream advanced at least once; before that, a server stream may still be
     // preparing, and is waited for in place up to SERVER_START_WAITS times per item (H1).
     private boolean streamHasPlayed = false;
@@ -906,6 +911,21 @@ public class PlaybackController implements PlaybackControllerNotifiable {
                         playInternal(item, position, internalOptions);
                         return;
                     }
+                    // Reopened for a subtitle Tentacle added (#251): this answer numbers the streams
+                    // on its own; ask again once with its index for that language if it differs
+                    String subtitleLanguage = item.getId().equals(reopenSubtitleFor) ? reopenSubtitleLanguage : null;
+                    reopenSubtitleLanguage = null;
+                    reopenSubtitleFor = null;
+                    if (subtitleLanguage != null && internalOptions.getSubtitleStreamIndex() != null) {
+                        Integer fixed = TentacleSubtitlesPlayer.subtitleIndexIn(internalResponse.getMediaSource(),
+                                internalOptions.getSubtitleStreamIndex(), subtitleLanguage);
+                        if (fixed != null && !fixed.equals(internalOptions.getSubtitleStreamIndex())) {
+                            Timber.i("Reopen: the %s subtitle is %d in this answer, asking again", subtitleLanguage, fixed);
+                            internalOptions.setSubtitleStreamIndex(fixed);
+                            playInternal(item, position, internalOptions);
+                            return;
+                        }
+                    }
                     playbackInfoRetries = 0;
                     mCurrentOptions = internalOptions;
                     if (internalOptions.getSubtitleStreamIndex() == null) burningSubs = internalResponse.getSubtitleDeliveryMethod() == SubtitleDeliveryMethod.ENCODE;
@@ -1346,13 +1366,16 @@ public class PlaybackController implements PlaybackControllerNotifiable {
 
     /**
      * Open the playing title again where it is, with subtitle [index]: one Tentacle added after
-     * it opened (#251), which the open stream doesn't carry. A stream the server converts is
+     * it opened (#251), which the open stream doesn't carry. [index] is a hint: the new answer's
+     * subtitle in [language] is opened (playInternal), whatever its number there. A stream the server converts is
      * stopped there first, and the new one asked for only once that is answered, as for a retry
      * (H1: otherwise two reads of a provider title run at once). Whether the new subtitle is
      * drawn onto the picture is set from the new stream's answer (playInternal).
      */
-    public void reopenWithSubtitle(int index) {
+    public void reopenWithSubtitle(int index, @NonNull String language) {
         if (mCurrentOptions == null || !hasFragment() || mCurrentStreamInfo == null) return;
+        reopenSubtitleLanguage = language;
+        reopenSubtitleFor = getCurrentlyPlayingItem() != null ? getCurrentlyPlayingItem().getId() : null;
         StreamInfo current = mCurrentStreamInfo;
         BaseItemDto item = getCurrentlyPlayingItem();
         final long position = stopToReopen();

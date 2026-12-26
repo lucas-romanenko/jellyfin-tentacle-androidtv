@@ -1468,20 +1468,35 @@ class TentacleRepository(
 	 * one, or the next one after the one there ("Subtitles wrong? Get another"). Answers once it is
 	 * in place, which can take minutes (Tentacle may read the title's sound first).
 	 */
-	suspend fun getAnotherSubtitle(itemId: java.util.UUID, language: String): SubtitleFetchResult = withContext(Dispatchers.IO) {
-		try {
+	suspend fun getAnotherSubtitle(itemId: java.util.UUID, language: String): SubtitleFetchResult {
+		val call = try {
 			val body = kotlinx.serialization.json.buildJsonObject { put("language", kotlinx.serialization.json.JsonPrimitive(language)) }.toString()
 				.toRequestBody("application/json".toMediaType())
-			subtitleClient.newCall(Request.Builder().url(buildUrl("/TentacleSubs/Another/$itemId")).post(body).build()).execute().use { response ->
-				when {
-					response.isSuccessful -> SubtitleFetchResult.FOUND
-					response.code == 404 -> SubtitleFetchResult.NONE_FOUND
-					else -> SubtitleFetchResult.FAILED
-				}
-			}
+			subtitleClient.newCall(Request.Builder().url(buildUrl("/TentacleSubs/Another/$itemId")).post(body).build())
 		} catch (e: Exception) {
-			Timber.w(e, "Subtitle fetch failed")
-			SubtitleFetchResult.FAILED
+			Timber.w(e, "Subtitle fetch not sent")
+			return SubtitleFetchResult.FAILED
+		}
+		// Asynchronous, so leaving the player (the scope cancelled) cancels the call: it can wait minutes
+		return kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+			cont.invokeOnCancellation { call.cancel() }
+			call.enqueue(object : okhttp3.Callback {
+				override fun onFailure(call: Call, e: java.io.IOException) {
+					if (!call.isCanceled()) Timber.w(e, "Subtitle fetch failed")
+					if (cont.isActive) cont.resumeWith(Result.success(SubtitleFetchResult.FAILED))
+				}
+
+				override fun onResponse(call: Call, response: Response) {
+					val result = response.use {
+						when {
+							it.isSuccessful -> SubtitleFetchResult.FOUND
+							it.code == 404 -> SubtitleFetchResult.NONE_FOUND
+							else -> SubtitleFetchResult.FAILED
+						}
+					}
+					if (cont.isActive) cont.resumeWith(Result.success(result))
+				}
+			})
 		}
 	}
 

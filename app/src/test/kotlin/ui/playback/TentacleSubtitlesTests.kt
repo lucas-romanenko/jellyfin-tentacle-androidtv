@@ -87,6 +87,15 @@ class TentacleSubtitlesTests : FunSpec({
 		arrivedTrack(listOf("eng"), listOf(SubTrack(3, "fre")), listOf(SubTrack(3, "eng"), SubTrack(4, "fre"))) shouldBe SubTrack(3, "eng")
 	}
 
+	test("reopen: the subtitle by language in the new answer's numbering") {
+		val tracks = listOf(SubTrack(2, "eng", forced = true), SubTrack(3, "fre", external = true), SubTrack(4, "eng"), SubTrack(5, "eng", external = true))
+		subtitleIndexFor(tracks, 4, "eng") shouldBe 4
+		subtitleIndexFor(tracks, 3, "eng") shouldBe 5
+		subtitleIndexFor(tracks, 9, "en") shouldBe 5
+		subtitleIndexFor(tracks, 3, "fre") shouldBe 3
+		subtitleIndexFor(tracks, 2, "spa") shouldBe null
+	}
+
 	test("turns on by itself: always, asked, foreign sound; never over the person's own doing") {
 		turnsOnByItself(english, "eng", "eng", emptySet(), showing = false, turnedOff = false) shouldBe true
 		turnsOnByItself(english, "eng", "eng", emptySet(), showing = true, turnedOff = false) shouldBe false
@@ -94,6 +103,7 @@ class TentacleSubtitlesTests : FunSpec({
 		val off = english.copy(mode = "off")
 		turnsOnByItself(off, "eng", "eng", emptySet(), showing = false, turnedOff = false) shouldBe false
 		turnsOnByItself(off, "eng", "eng", setOf("en"), showing = false, turnedOff = true) shouldBe true
+		turnsOnByItself(off, "eng", "eng", setOf("eng"), showing = true, turnedOff = false) shouldBe true
 		val foreign = english.copy(mode = "foreign")
 		turnsOnByItself(foreign, "eng", "jpn", emptySet(), showing = false, turnedOff = false) shouldBe true
 		turnsOnByItself(foreign, "eng", "en", emptySet(), showing = false, turnedOff = false) shouldBe false

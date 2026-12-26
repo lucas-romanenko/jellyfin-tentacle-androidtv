@@ -61,7 +61,19 @@ class TentacleSubtitleWatch {
 
 private fun tentacle(): TentacleRepository = KoinJavaComponent.get(TentacleRepository::class.java)
 
-private fun MediaStream.toSubTrack() = SubTrack(index, language, isForced)
+private fun MediaStream.toSubTrack() = SubTrack(index, language, isForced, isExternal)
+
+/** [subtitleIndexFor] in a PlaybackInfo answer's source (PlaybackController.playInternal). */
+fun subtitleIndexIn(source: MediaSourceInfo?, requested: Int, language: String): Int? =
+	subtitleIndexFor(subTracks(source), requested, language)
+
+/** The arrived list with [track] in place of any earlier entry in its language. */
+private fun withArrived(arrived: List<SubTrack>, track: SubTrack): List<SubTrack> =
+	arrived.filterNot { sameLanguage(it.language, track.language) } + track
+
+/** A full subtitle of the open source is on (a forced one Jellyfin picked by itself doesn't count). */
+private fun PlaybackController.fullSubtitleShowing(): Boolean =
+	subTracks(currentMediaSource).any { it.index == subtitleStreamIndex && !it.forced }
 
 private fun subTracks(source: MediaSourceInfo?): List<SubTrack> =
 	source?.mediaStreams.orEmpty().filter { it.type == MediaStreamType.SUBTITLE }.map { it.toSubTrack() }
@@ -96,7 +108,7 @@ fun PlaybackController.tentacleSubtitleExtras(): List<SubtitleExtra> {
 	val watch = tentacleSubs
 	if (!offersTentacleSubtitles() || watch.itemId != currentlyPlayingItem?.id) return emptyList()
 	val tracks = tentacleSubTracks()
-	val selected = tracks.firstOrNull { it.index == subtitleStreamIndex }
+	val selected = subTracks(currentMediaSource).firstOrNull { it.index == subtitleStreamIndex }
 	return subtitleExtras(watch.prefs, watch.status, tracks, selected, watch.arrived.mapNotNull { it.language }.toSet())
 }
 
@@ -114,15 +126,16 @@ fun PlaybackController.tentacleExtraLabel(extra: SubtitleExtra): String {
 	}
 }
 
-/** A track (or None) picked in the CC menu: a track Tentacle added since opening reopens with it. */
+/** A track of the open source (or None, -1) picked in the CC menu. */
 fun PlaybackController.pickSubtitle(index: Int) {
-	val watch = tentacleSubs
-	watch.turnedOff = index == -1
-	if (index >= 0 && watch.arrived.any { it.index == index } && subTracks(currentMediaSource).none { it.index == index }) {
-		reopenWithSubtitle(index)
-	} else {
-		setSubtitleIndex(index)
-	}
+	tentacleSubs.turnedOff = index == -1
+	setSubtitleIndex(index)
+}
+
+/** A subtitle Tentacle added since the title opened, picked in the CC menu: reopen with it. */
+fun PlaybackController.pickArrived(track: SubTrack) {
+	tentacleSubs.turnedOff = false
+	reopenWithSubtitle(track.index, track.language ?: return)
 }
 
 /** One of Tentacle's entries picked in the CC menu. */
@@ -155,16 +168,12 @@ private fun PlaybackController.fetchTentacleSubtitle(language: String, another: 
 		watch.fetching = false
 		when (result) {
 			SubtitleFetchResult.FOUND -> {
+				// Jellyfin is looking at the title again: its file beside the title in that language
+				// (after a moment for Another, whose file may only be replaced in place)
 				val track = findTrack(id) { attempt, after ->
 					val inLanguage = after.filter { !it.isForced && sameLanguage(it.language, language) }
-					if (another) {
-						// The new file: a track other than the one showing at once; the one showing
-						// only after Jellyfin had time to list a new name (Tentacle replaced its own file)
-						val external = inLanguage.filter { it.isExternal }
-						(external.firstOrNull { it.index != showingIndex } ?: external.firstOrNull().takeIf { attempt >= 3 })?.toSubTrack()
-					} else {
-						inLanguage.firstOrNull()?.toSubTrack()
-					}
+					if (another && attempt < 1) null
+					else (inLanguage.firstOrNull { it.isExternal } ?: inLanguage.firstOrNull())?.toSubTrack()
 				}
 				if (watch.itemId != id || currentlyPlayingItem?.id != id) return@launch
 				if (track == null) return@launch toast(context.getString(R.string.tentacle_subs_in_reopen, name))
@@ -175,10 +184,10 @@ private fun PlaybackController.fetchTentacleSubtitle(language: String, another: 
 					// Already open (the status reads found it first): just show it
 					setSubtitleIndex(loaded.index)
 				} else {
-					if (!another) watch.arrived = (watch.arrived + track).distinctBy { it.index }
-					// Another may have replaced the file showing (same track): reopen to load it
-					Timber.i("Tentacle subtitles: %s in as track %d (was %d), reopening", language, track.index, showingIndex)
-					reopenWhenPlaying(id, track.index) { true }
+					if (!another) watch.arrived = withArrived(watch.arrived, track)
+					// Another may have replaced the file showing in place: reopen to load it
+					Timber.i("Tentacle subtitles: %s in (track %d here, was showing %d), reopening", language, track.index, showingIndex)
+					reopenWhenPlaying(id, track) { true }
 				}
 			}
 			SubtitleFetchResult.NONE_FOUND -> toast(
@@ -190,13 +199,14 @@ private fun PlaybackController.fetchTentacleSubtitle(language: String, another: 
 }
 
 /**
- * Reopen with subtitle [index] once the title plays: never starts a title the person paused
+ * Reopen with [track] (by its language; the index is a hint) once the title plays: never starts a title the person paused
  * (they may have left the room). [still]: whether it is still wanted after the wait.
  */
-private suspend fun PlaybackController.reopenWhenPlaying(id: UUID, index: Int, still: () -> Boolean) {
+private suspend fun PlaybackController.reopenWhenPlaying(id: UUID, track: SubTrack, still: () -> Boolean) {
+	val language = track.language ?: return
 	while (isPaused && currentlyPlayingItem?.id == id) delay(1_000)
 	if (currentlyPlayingItem?.id != id || tentacleSubs.itemId != id || !still()) return
-	reopenWithSubtitle(index)
+	reopenWithSubtitle(track.index, language)
 }
 
 /**
@@ -252,13 +262,14 @@ fun PlaybackController.onTentacleSubtitlesStart(item: BaseItemDto?) {
 			// Only once Tentacle is actually on it: nothing queued may mean nothing comes
 			if (!watch.announced && status?.working == true) {
 				watch.announced = true
-				expectsSubtitleAtStart(prefs, wanted, audioLanguage(), showing = subtitleStreamIndex >= 0)?.let { lang ->
+				expectsSubtitleAtStart(prefs, wanted, audioLanguage(), showing = fullSubtitleShowing())?.let { lang ->
 					toast(fragment?.context?.getString(R.string.tentacle_subs_getting_ready_note, prefs.name(lang)) ?: return@let)
 				}
 			}
 			val ready = wanted.filter { lang -> status?.languages?.any { sameLanguage(it, lang) } == true }
 			// Tentacle has the file but Jellyfin doesn't list it yet: look again for a while
-			if (ready.isNotEmpty() && !arrive(id, prefs, ready)) {
+			if (ready.isNotEmpty()) {
+				if (arrive(id, prefs, ready)) continue  // the next ready language, if any
 				if (++unlisted > 6) break
 				delay(5_000)
 				continue
@@ -279,10 +290,10 @@ private suspend fun PlaybackController.arrive(id: UUID, prefs: SubtitlePrefs, re
 		arrivedTrack(ready, subTracks(currentMediaSource), after.map { it.toSubTrack() })
 	} ?: return false
 	if (watch.itemId != id || currentlyPlayingItem?.id != id) return true
-	watch.arrived = (watch.arrived + track).distinctBy { it.index }
+	watch.arrived = withArrived(watch.arrived, track)
 	val language = track.language ?: return true
-	fun wanted() = turnsOnByItself(prefs, language, audioLanguage(), watch.asked, showing = subtitleStreamIndex >= 0, turnedOff = watch.turnedOff)
-	Timber.i("Tentacle subtitles: %s ready as track %d, turning on: %s", language, track.index, wanted())
-	if (wanted()) reopenWhenPlaying(id, track.index) { wanted() }
+	fun wanted() = turnsOnByItself(prefs, language, audioLanguage(), watch.asked, showing = fullSubtitleShowing(), turnedOff = watch.turnedOff)
+	Timber.i("Tentacle subtitles: %s ready (track %d in the item), turning on: %s", language, track.index, wanted())
+	if (wanted()) reopenWhenPlaying(id, track) { wanted() }
 	return true
 }

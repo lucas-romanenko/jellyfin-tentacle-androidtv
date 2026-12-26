@@ -95,7 +95,18 @@ fun languageKey(code: String?): String? {
 fun sameLanguage(a: String?, b: String?): Boolean = languageKey(a).let { it != null && it == languageKey(b) }
 
 /** A subtitle track of the playing source, as far as these decisions need it. */
-data class SubTrack(val index: Int, val language: String?, val forced: Boolean = false)
+data class SubTrack(val index: Int, val language: String?, val forced: Boolean = false, val external: Boolean = false)
+
+/**
+ * The subtitle to open in [language], in the numbering of the source the server just answered
+ * with ([tracks]): [requested] when it is a full track in that language, else its full file beside
+ * the title, else any full track in it. Indexes from another answer can't be trusted: the item
+ * and PlaybackInfo number streams on their own, and a new file can move the others. Null: none.
+ */
+fun subtitleIndexFor(tracks: List<SubTrack>, requested: Int, language: String): Int? {
+	val full = tracks.filter { !it.forced && sameLanguage(it.language, language) }
+	return (full.firstOrNull { it.index == requested } ?: full.firstOrNull { it.external } ?: full.firstOrNull())?.index
+}
 
 /** The person's languages the source has no full (not forced-only) subtitle in, in their order. */
 fun missingLanguages(prefs: SubtitlePrefs, tracks: List<SubTrack>): List<String> =
@@ -152,9 +163,9 @@ fun arrivedTrack(wanted: List<String>, before: List<SubTrack>, after: List<SubTr
 		.firstNotNullOfOrNull { lang -> after.firstOrNull { !it.forced && sameLanguage(it.language, lang) } }
 
 /**
- * Whether a subtitle in [language] that just became ready is turned on by itself. Never over the
- * person's own doing in this play ([turnedOff]: they picked None; [showing]: a subtitle is on).
- * [asked]: languages they picked while it was getting ready. Otherwise their Tentacle choice:
+ * Whether a subtitle in [language] that just became ready is turned on by itself: always when
+ * the person picked it while it was getting ready ([asked]). Otherwise never over their own doing
+ * in this play ([turnedOff]: they picked None; [showing]: a full subtitle is on), and by their Tentacle choice:
  * always, or only when the sound ([audioLanguage]) isn't in their first language.
  */
 fun turnsOnByItself(
@@ -165,9 +176,8 @@ fun turnsOnByItself(
 	showing: Boolean,
 	turnedOff: Boolean,
 ): Boolean {
-	if (showing) return false
 	if (asked.any { sameLanguage(it, language) }) return true
-	if (turnedOff) return false
+	if (showing || turnedOff) return false
 	return when (prefs.mode) {
 		"always" -> true
 		"foreign" -> {

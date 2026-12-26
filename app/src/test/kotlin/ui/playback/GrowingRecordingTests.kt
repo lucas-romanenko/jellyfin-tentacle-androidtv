@@ -130,6 +130,20 @@ class GrowingRecordingTests : FunSpec({
 		growingStopPosition(0) shouldBe 0
 		growingStopPosition(754_000) shouldBe 754_000
 	}
+
+	test("a stream that ends while it still records is opened again, never taken for the end of the recording") {
+		growingAfterEnd(stillRecording = true, restarts = 0) shouldBe GrowingEnd.OPEN_AGAIN
+		growingAfterEnd(stillRecording = true, restarts = 2) shouldBe GrowingEnd.OPEN_AGAIN
+		growingAfterEnd(stillRecording = true, restarts = 3) shouldBe GrowingEnd.CLOSE
+		growingAfterEnd(stillRecording = false, restarts = 0) shouldBe GrowingEnd.FINISHED
+		growingAfterEnd(stillRecording = false, restarts = 3) shouldBe GrowingEnd.FINISHED
+	}
+
+	test("only reopens in a row count: a long game may break off more than three times") {
+		growingRestartsNow(restarts = 3, sinceMs = 60_000) shouldBe 3
+		growingRestartsNow(restarts = 3, sinceMs = 1_800_000) shouldBe 0
+	}
+
 	test("the remux is asked to start where the player is going, so it reads there at disk speed (#253)") {
 		growingRemuxStartMs(positionMs = 1_470_000, startAtLive = false) shouldBe 1_470_000
 		growingRemuxStartMs(positionMs = 0, startAtLive = false) shouldBe 0

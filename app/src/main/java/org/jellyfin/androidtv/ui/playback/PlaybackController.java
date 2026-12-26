@@ -127,7 +127,9 @@ public class PlaybackController implements PlaybackControllerNotifiable {
     private boolean growingRecording = false;
     // Its stream ended after the recording finished: a normal stop, which marks it watched
     private boolean growingFinished = false;
+    // How often in a row its stream was opened again while it records, and when last
     private int growingRestarts = 0;
+    private long growingRestartedAt = 0;
     // Watch live on a recording still recording: start at its live end (GROWING_LIVE_EDGE_MS)
     private boolean growingStartAtLive = false;
     // Watch live waits for the server's remux to reach the live end, spinner up (growingSeekToLive)
@@ -1733,8 +1735,6 @@ public class PlaybackController implements PlaybackControllerNotifiable {
         });
     }
 
-    private static final int GROWING_RESTARTS = 3;
-
     /**
      * Watch live on a recording still recording: the player starts at the end of what the server
      * has remuxed by then, which on a long recording is still catching up (it reads the file from
@@ -1964,11 +1964,20 @@ public class PlaybackController implements PlaybackControllerNotifiable {
             final long at = hasInitializedVideoManager() ? Math.max(mCurrentPosition, mVideoManager.getCurrentPosition()) : mCurrentPosition;
             PlaybackControllerHelperKt.isStillRecording(this, getCurrentlyPlayingItem(), stillRecording -> {
                 if (mFragment == null || mPlaybackState == PlaybackState.IDLE) return null;
-                if (stillRecording && growingRestarts < GROWING_RESTARTS) {
+                long now = Instant.now().toEpochMilli();
+                growingRestarts = GrowingRecordingKt.growingRestartsNow(growingRestarts, now - growingRestartedAt);
+                GrowingEnd end = GrowingRecordingKt.growingAfterEnd(stillRecording, growingRestarts);
+                if (end == GrowingEnd.OPEN_AGAIN) {
                     growingRestarts++;
+                    growingRestartedAt = now;
                     Timber.w("Growing recording's stream ended at %d ms while it records - opening it again (%d)", at, growingRestarts);
                     mCurrentPosition = at;
                     refreshStream();
+                } else if (end == GrowingEnd.CLOSE) {
+                    Timber.w("Growing recording's stream keeps ending while it records - closing at %d ms", at);
+                    mCurrentPosition = at;
+                    Utils.showToast(mFragment.getContext(), mFragment.getString(R.string.too_many_errors));
+                    mFragment.closePlayer();
                 } else {
                     growingFinished = true;
                     itemComplete();

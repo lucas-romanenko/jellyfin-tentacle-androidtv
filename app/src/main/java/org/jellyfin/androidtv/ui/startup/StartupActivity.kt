@@ -70,6 +70,9 @@ class StartupActivity : FragmentActivity() {
 
 	private lateinit var binding: ActivityStartupBinding
 
+	// The user selection (a pick, a PIN, a sign-in) was shown in this start: it opens Home (#278)
+	private var userPicked = false
+
 	private val networkPermissionsRequester = registerForActivityResult(
 		ActivityResultContracts.RequestMultiplePermissions()
 	) { grants ->
@@ -189,10 +192,26 @@ class StartupActivity : FragmentActivity() {
 			else -> null
 		}
 
-		// Opening Home: its hero starts loading now, while Home is created (when it was on last time).
-		if (destination == null) mediaBarViewModel.startEarly()
+		// The launcher icon after Android ended the process in the background: MainActivity comes
+		// back with the screens it had, and keeps them when they are this person's (#278).
+		val leaveScreens = leavesSavedScreens(
+			action = intent.action,
+			categories = intent.categories,
+			isTaskRoot = isTaskRoot,
+			destinationRequested = itemId != null || intent.action == Intent.ACTION_SEARCH,
+			updateRequested = UpdatePrompt.openRequested,
+			userPicked = userPicked,
+		)
+		SavedScreens.resumeFor = if (leaveScreens) SavedScreens.owner(sessionRepository.currentSession.value) else null
 
-		navigationRepository.reset(destination, true)
+		if (SavedScreens.resumeFor != null) {
+			Timber.i("Launcher after the process ended: the saved screens may come back")
+		} else {
+			// Opening Home: its hero starts loading now, while Home is created (when it was on last time).
+			if (destination == null) mediaBarViewModel.startEarly()
+
+			navigationRepository.reset(destination, true)
+		}
 
 		val intent = Intent(this, MainActivity::class.java)
 		// Clear navigation history + suppress activity transition animation.
@@ -223,6 +242,7 @@ class StartupActivity : FragmentActivity() {
 	}
 
 	private fun showServer(id: UUID) = supportFragmentManager.commit {
+		userPicked = true
 		replace<ServerFragment>(
 			R.id.content_view, null, bundleOf(
 				ServerFragment.ARG_SERVER_ID to id.toString()
@@ -232,6 +252,7 @@ class StartupActivity : FragmentActivity() {
 	}
 
 	private fun showServerSelection() = supportFragmentManager.commit {
+		userPicked = true
 		replace<SelectServerFragment>(R.id.content_view)
 		replace<StartupToolbarFragment>(R.id.toolbar_view)
 	}

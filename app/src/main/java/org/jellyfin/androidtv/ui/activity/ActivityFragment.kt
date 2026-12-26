@@ -775,7 +775,7 @@ private fun SearchingCard(item: ActivitySearching, forNames: Boolean, onClick: (
 			overflow = TextOverflow.Ellipsis,
 		)
 
-		val notFound = item.notFound
+		val notFound = item.notFound?.takeIf { it.line.isNotBlank() }
 		if (notFound != null) {
 			Text(
 				text = notFound.line,
@@ -1226,11 +1226,13 @@ private fun SearchingActionsPanel(
 				item.episode.takeIf { it.isNotBlank() },
 				waitedFor(item.waitingSince).takeIf { it.isNotBlank() }?.let { "searching for $it" },
 			).joinToString(" · ")
-			val notFound = item.notFound
+			val notFound = item.notFound?.takeIf { it.line.isNotBlank() }
 			if (notFound != null) {
-				Text(text = notFound.line, fontSize = 14.sp, color = Color.White.copy(alpha = 0.6f))
+				Text(text = notFound.line + if (item.episode.isNotBlank()) " (${item.episode})" else "",
+					fontSize = 14.sp, color = Color.White.copy(alpha = 0.6f))
 				Spacer(modifier = Modifier.height(6.dp))
-				Text(text = "To keep waiting, do nothing: it downloads by itself when it turns up. Or cancel the request below.",
+				Text(text = "To keep waiting, do nothing: it downloads by itself when it turns up." +
+						if (onDisk == 0) " Or cancel the request below." else "",
 					fontSize = 13.sp, color = Color.White.copy(alpha = 0.5f))
 			} else {
 				Text(text = "In $arr — no usable release yet" + if (sub.isNotBlank()) " ($sub)" else "",
@@ -1371,8 +1373,8 @@ private fun SearchingActionsPanel(
 					Text(
 						when {
 							armed && onDisk > 0 -> "Press again: delete the show and all $onDisk episode${if (onDisk == 1) "" else "s"}"
+							armed && item.notFound != null -> "Press again: cancel and remove from $arr"
 							armed && isShow -> "Press again: delete series + folder"
-							armed && item.notFound != null -> "Press again to cancel the request"
 							armed -> "Press again: delete movie + folder"
 							onDisk > 0 -> "Delete whole show ($onDisk on disk)"
 							item.notFound != null -> "Cancel request"

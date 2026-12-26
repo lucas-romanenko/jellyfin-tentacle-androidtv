@@ -158,6 +158,27 @@ fun growingTargetMs(goingLive: Boolean, seekPendingMs: Long): Long = when {
  */
 fun growingStopPosition(positionMs: Long): Long = if (positionMs >= 60_000L) positionMs else 0L
 
+/** What to do when the stream of a growing recording ended ([growingAfterEnd]). */
+enum class GrowingEnd { OPEN_AGAIN, CLOSE, FINISHED }
+
+/** Reopens in a row, and how long after the last one an end counts as a new one. */
+const val GROWING_RESTARTS = 3
+const val GROWING_RESTARTS_FORGET_MS = 300_000L
+
+/**
+ * The stream ended after [restarts] reopens in a row. Only a recording that no longer records is
+ * finished (a normal stop, which marks it watched). One that still records is opened again; when
+ * that didn't help [GROWING_RESTARTS] times in a row the player closes and keeps the position.
+ */
+fun growingAfterEnd(stillRecording: Boolean, restarts: Int): GrowingEnd = when {
+	!stillRecording -> GrowingEnd.FINISHED
+	restarts < GROWING_RESTARTS -> GrowingEnd.OPEN_AGAIN
+	else -> GrowingEnd.CLOSE
+}
+
+/** The reopens that still count [sinceMs] after the last one: a long game may break off often. */
+fun growingRestartsNow(restarts: Int, sinceMs: Long): Int = if (sinceMs > GROWING_RESTARTS_FORGET_MS) 0 else restarts
+
 /*
  * Where the server's remux starts reading fast (#253). Jellyfin reads the growing file through
  * its own stream (LiveTv/LiveRecordings/{id}/stream), which can't seek, so `StartTimeTicks` (an

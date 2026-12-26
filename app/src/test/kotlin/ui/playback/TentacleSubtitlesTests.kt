@@ -71,6 +71,7 @@ class TentacleSubtitlesTests : FunSpec({
 	test("menu: a language already arrived (listed as a track) gets no entry; no prefs, no entries") {
 		subtitleExtras(english, SubtitleStatus("done", setOf("eng")), emptyList(), null, arrived = setOf("eng")) shouldBe emptyList()
 		subtitleExtras(null, null, emptyList(), null) shouldBe emptyList()
+		subtitleExtras(english, SubtitleStatus(SubtitleStatus.UNSUPPORTED, emptySet()), emptyList(), null) shouldBe emptyList()
 	}
 
 	test("arrived: the new full track of the first wanted language") {
@@ -94,6 +95,7 @@ class TentacleSubtitlesTests : FunSpec({
 		subtitleIndexFor(tracks, 9, "en") shouldBe 5
 		subtitleIndexFor(tracks, 3, "fre") shouldBe 3
 		subtitleIndexFor(tracks, 2, "spa") shouldBe null
+		subtitleIndexFor(tracks + SubTrack(7, "eng", external = true, path = "/m/new.en.srt"), 4, "eng", "/m/new.en.srt") shouldBe 7
 	}
 
 	test("turns on by itself: always, asked, foreign sound; never over the person's own doing") {
@@ -124,5 +126,6 @@ class TentacleSubtitlesTests : FunSpec({
 		nextStatusReadMs(SubtitleStatus("running", emptySet()), 50) shouldBe 8_000L
 		nextStatusReadMs(SubtitleStatus("done", emptySet()), 1) shouldBe null
 		nextStatusReadMs(SubtitleStatus("failed", emptySet()), 1) shouldBe null
+		nextStatusReadMs(SubtitleStatus(SubtitleStatus.UNSUPPORTED, emptySet()), 0) shouldBe null
 	}
 })

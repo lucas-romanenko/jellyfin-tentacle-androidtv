@@ -1454,8 +1454,15 @@ class TentacleRepository(
 		withContext(Dispatchers.IO) {
 			try {
 				statusClient.newCall(Request.Builder().url(buildUrl("/TentacleSubs/Status/$itemId")).get().build()).execute().use { response ->
-					if (!response.isSuccessful) null
-					else org.jellyfin.androidtv.ui.playback.tentacleSubtitleStatus(response.body?.string())
+					val body = response.body?.string()
+					when {
+						response.isSuccessful -> org.jellyfin.androidtv.ui.playback.tentacleSubtitleStatus(body)
+						// Jellyfin's own 404 (no such route: a plugin older than this app) has no detail
+						response.code == 404 && !isTentacleAnswer(body) -> org.jellyfin.androidtv.ui.playback.SubtitleStatus(
+							org.jellyfin.androidtv.ui.playback.SubtitleStatus.UNSUPPORTED, emptySet(),
+						)
+						else -> null
+					}
 				}
 			} catch (e: Exception) {
 				Timber.d(e, "Subtitle status unavailable")
@@ -1490,7 +1497,8 @@ class TentacleRepository(
 					val result = response.use {
 						when {
 							it.isSuccessful -> SubtitleFetchResult.FOUND
-							it.code == 404 -> SubtitleFetchResult.NONE_FOUND
+							// Tentacle's "none found" carries a detail; Jellyfin's unknown-route 404 doesn't
+							it.code == 404 && isTentacleAnswer(it.body?.string()) -> SubtitleFetchResult.NONE_FOUND
 							else -> SubtitleFetchResult.FAILED
 						}
 					}
@@ -1508,6 +1516,11 @@ class TentacleRepository(
 			.readTimeout(22, java.util.concurrent.TimeUnit.MINUTES)
 			.build()
 	}
+
+	/** An answer from Tentacle itself (its errors carry a `detail`), not Jellyfin's bare 404. */
+	private fun isTentacleAnswer(body: String?): Boolean = runCatching {
+		(json.parseToJsonElement(body.orEmpty()) as? kotlinx.serialization.json.JsonObject)?.containsKey("detail") == true
+	}.getOrDefault(false)
 
 	/** Whether the Tentacle plugin answered on this server (no request: what is known now). */
 	val isKnownAvailable: Boolean get() = isAvailable

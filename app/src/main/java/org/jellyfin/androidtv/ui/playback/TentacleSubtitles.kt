@@ -55,6 +55,13 @@ data class SubtitleStatus(
 	val ahead: Int? = null,
 ) {
 	val working: Boolean get() = state == "queued" || state == "running"
+
+	/** The plugin has no subtitle routes (older than this app): offer nothing of Tentacle's. */
+	val unsupported: Boolean get() = state == UNSUPPORTED
+
+	companion object {
+		const val UNSUPPORTED = "unsupported"
+	}
 }
 
 fun tentacleSubtitleStatus(json: String?): SubtitleStatus? {
@@ -95,17 +102,25 @@ fun languageKey(code: String?): String? {
 fun sameLanguage(a: String?, b: String?): Boolean = languageKey(a).let { it != null && it == languageKey(b) }
 
 /** A subtitle track of the playing source, as far as these decisions need it. */
-data class SubTrack(val index: Int, val language: String?, val forced: Boolean = false, val external: Boolean = false)
+data class SubTrack(
+	val index: Int,
+	val language: String?,
+	val forced: Boolean = false,
+	val external: Boolean = false,
+	val path: String? = null,
+)
 
 /**
  * The subtitle to open in [language], in the numbering of the source the server just answered
  * with ([tracks]): [requested] when it is a full track in that language, else its full file beside
- * the title, else any full track in it. Indexes from another answer can't be trusted: the item
+ * the title, else any full track in it. [path]: the file wanted (a new one beside an old one in the
+ * same language, "Get another") comes first. Indexes from another answer can't be trusted: the item
  * and PlaybackInfo number streams on their own, and a new file can move the others. Null: none.
  */
-fun subtitleIndexFor(tracks: List<SubTrack>, requested: Int, language: String): Int? {
+fun subtitleIndexFor(tracks: List<SubTrack>, requested: Int, language: String, path: String? = null): Int? {
 	val full = tracks.filter { !it.forced && sameLanguage(it.language, language) }
-	return (full.firstOrNull { it.index == requested } ?: full.firstOrNull { it.external } ?: full.firstOrNull())?.index
+	return (full.firstOrNull { path != null && it.path == path } ?: full.firstOrNull { it.index == requested }
+		?: full.firstOrNull { it.external } ?: full.firstOrNull())?.index
 }
 
 /** The person's languages the source has no full (not forced-only) subtitle in, in their order. */
@@ -139,7 +154,7 @@ fun subtitleExtras(
 	selected: SubTrack?,
 	arrived: Set<String> = emptySet(),
 ): List<SubtitleExtra> {
-	if (prefs == null) return emptyList()
+	if (prefs == null || status?.unsupported == true) return emptyList()
 	val out = mutableListOf<SubtitleExtra>()
 	for (lang in missingLanguages(prefs, tracks)) {
 		if (languageKey(lang) in arrived.mapNotNull(::languageKey)) continue

@@ -14,6 +14,7 @@ import androidx.media3.common.util.StuckPlayerException;
 import androidx.media3.common.util.UnstableApi;
 
 import org.jellyfin.androidtv.R;
+import android.widget.Toast;
 import org.jellyfin.androidtv.auth.repository.SessionRepository;
 import org.jellyfin.androidtv.auth.repository.ServerRepository;
 import org.jellyfin.androidtv.auth.model.Server;
@@ -165,6 +166,8 @@ public class PlaybackController implements PlaybackControllerNotifiable {
     private String reopenSubtitleLanguage;
     @Nullable
     private UUID reopenSubtitleFor;
+    @Nullable
+    private String reopenSubtitlePath;
     // The current stream advanced at least once; before that, a server stream may still be
     // preparing, and is waited for in place up to SERVER_START_WAITS times per item (H1).
     private boolean streamHasPlayed = false;
@@ -916,9 +919,13 @@ public class PlaybackController implements PlaybackControllerNotifiable {
                     String subtitleLanguage = item.getId().equals(reopenSubtitleFor) ? reopenSubtitleLanguage : null;
                     reopenSubtitleLanguage = null;
                     reopenSubtitleFor = null;
+                    String subtitlePath = reopenSubtitlePath;
+                    reopenSubtitlePath = null;
                     if (subtitleLanguage != null && internalOptions.getSubtitleStreamIndex() != null) {
                         Integer fixed = TentacleSubtitlesPlayer.subtitleIndexIn(internalResponse.getMediaSource(),
-                                internalOptions.getSubtitleStreamIndex(), subtitleLanguage);
+                                internalOptions.getSubtitleStreamIndex(), subtitleLanguage, subtitlePath);
+                        if (fixed == null && mFragment != null && mFragment.getContext() != null)
+                            Toast.makeText(mFragment.getContext(), R.string.tentacle_subs_not_opened, Toast.LENGTH_LONG).show();
                         // None in that language here: open without a subtitle, never an unchecked number
                         int wanted = fixed != null ? fixed : -1;
                         if (wanted != internalOptions.getSubtitleStreamIndex()) {
@@ -1374,9 +1381,10 @@ public class PlaybackController implements PlaybackControllerNotifiable {
      * (H1: otherwise two reads of a provider title run at once). Whether the new subtitle is
      * drawn onto the picture is set from the new stream's answer (playInternal).
      */
-    public void reopenWithSubtitle(int index, @NonNull String language) {
-        if (mCurrentOptions == null || !hasFragment() || mCurrentStreamInfo == null) return;
+    public boolean reopenWithSubtitle(int index, @NonNull String language, @Nullable String path) {
+        if (mCurrentOptions == null || !hasFragment() || mCurrentStreamInfo == null) return false;
         reopenSubtitleLanguage = language;
+        reopenSubtitlePath = path;
         reopenSubtitleFor = getCurrentlyPlayingItem() != null ? getCurrentlyPlayingItem().getId() : null;
         StreamInfo current = mCurrentStreamInfo;
         BaseItemDto item = getCurrentlyPlayingItem();
@@ -1388,10 +1396,15 @@ public class PlaybackController implements PlaybackControllerNotifiable {
             startSpinner();
             reportingHelper.getValue().whenStopReported(mFragment, () -> {
                 if (mFragment != null && mPlaybackState == PlaybackState.IDLE) play(position, index);
+                else {
+                    reopenSubtitleLanguage = null;
+                    reopenSubtitleFor = null;
+                }
             });
         } else {
             play(position, index);
         }
+        return true;
     }
 
     /**

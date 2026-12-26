@@ -28,6 +28,7 @@ import org.jellyfin.androidtv.R
 import org.jellyfin.androidtv.auth.repository.SessionRepository
 import org.jellyfin.androidtv.auth.repository.SessionRepositoryState
 import org.jellyfin.androidtv.auth.repository.UserRepository
+import org.jellyfin.androidtv.data.repository.UserViewsRepository
 import org.jellyfin.androidtv.databinding.ActivityStartupBinding
 import org.jellyfin.androidtv.ui.background.AppBackground
 import org.jellyfin.androidtv.ui.home.HomeTiming
@@ -66,6 +67,7 @@ class StartupActivity : FragmentActivity() {
 	private val userRepository: UserRepository by inject()
 	private val navigationRepository: NavigationRepository by inject()
 	private val itemLauncher: ItemLauncher by inject()
+	private val userViewsRepository: UserViewsRepository by inject()
 	private val mediaBarViewModel: MediaBarSlideshowViewModel by inject()
 
 	private lateinit var binding: ActivityStartupBinding
@@ -182,6 +184,8 @@ class StartupActivity : FragmentActivity() {
 				val item = withContext(Dispatchers.IO) {
 					api.userLibraryApi.getItem(itemId = itemId).content
 				}
+				// Whether this is the library of Live TV's recordings: nothing has asked yet on a cold start
+				if (item.collectionType == null) userViewsRepository.awaitRecordingFolders()
 				itemLauncher.getUserViewDestination(item)
 			}.onFailure { throwable ->
 				Timber.w(throwable, "Failed to retrieve item $itemId from server.")

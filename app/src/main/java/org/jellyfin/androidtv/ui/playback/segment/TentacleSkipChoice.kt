@@ -10,9 +10,11 @@ import kotlinx.serialization.json.jsonObject
 import org.jellyfin.sdk.model.api.MediaSegmentType
 
 /**
- * Each person's Skip intro / Skip credits choice, set once in Tentacle (Subtitles & skipping) and
- * followed on every device: Tentacle's `skip_intro` / `skip_credits` ("button", "auto", "off") as
- * this app's segment actions. [own]: the types the person set themselves (Tentacle's `own`); the
+ * Each person's Skip intro / Skip credits / Skip commercial choice, set once in Tentacle (Subtitles
+ * & skipping) and followed on every device: Tentacle's `skip_intro` / `skip_credits` / `skip_ads`
+ * ("button", "auto", "off") as this app's segment actions. `skip_ads` is for the ad breaks Tentacle
+ * finds in Live TV recordings (Commercial segments); an older Tentacle sends none and the device's
+ * own Commercial setting stays. [own]: the types the person set themselves (Tentacle's `own`); the
  * others are the household's starting point.
  */
 data class TentacleSkipChoice(
@@ -21,6 +23,9 @@ data class TentacleSkipChoice(
 )
 
 private val SKIP_KEYS = listOf(MediaSegmentType.INTRO to "skip_intro", MediaSegmentType.OUTRO to "skip_credits")
+
+/** Keys an older Tentacle doesn't send: taken when present, never required. */
+private val OPTIONAL_SKIP_KEYS = listOf(MediaSegmentType.COMMERCIAL to "skip_ads")
 
 /**
  * Tentacle's answer as a [TentacleSkipChoice]. Null when the answer isn't Tentacle's (an older
@@ -35,16 +40,21 @@ fun tentacleSkipChoice(json: String?): TentacleSkipChoice? {
 		"off" -> MediaSegmentAction.NOTHING
 		else -> null
 	}
-	val actions = SKIP_KEYS.associate { (type, key) -> type to (action(key) ?: return null) }
+	val actions = SKIP_KEYS.associate { (type, key) -> type to (action(key) ?: return null) } +
+		OPTIONAL_SKIP_KEYS.mapNotNull { (type, key) -> action(key)?.let { type to it } }
 	val own = root["own"] as? JsonObject
-	val owned = SKIP_KEYS.filter { (_, key) ->
-		own == null || (own[key] as? JsonPrimitive)?.content == "true"
+	val owned = (SKIP_KEYS + OPTIONAL_SKIP_KEYS).filter { (type, key) ->
+		type in actions && (own == null || (own[key] as? JsonPrimitive)?.content == "true")
 	}.map { it.first }.toSet()
 	return TentacleSkipChoice(actions, owned)
 }
 
-/** What the device holds before anyone touched it ([org.jellyfin.androidtv.preference.UserPreferences.mediaSegmentActions]). */
-private val DEVICE_START = MediaSegmentAction.ASK_TO_SKIP
+/**
+ * What the device holds before anyone touched it ([org.jellyfin.androidtv.preference.UserPreferences.mediaSegmentActions]):
+ * a Skip button for intros and credits, nothing for commercials.
+ */
+private fun deviceStart(type: MediaSegmentType) =
+	if (type == MediaSegmentType.COMMERCIAL) MediaSegmentAction.NOTHING else MediaSegmentAction.ASK_TO_SKIP
 
 /**
  * The actions this device takes from [choice] (#255). The person's own choice always. The
@@ -58,7 +68,7 @@ fun skipActionsToFollow(
 	followed: Map<MediaSegmentType, MediaSegmentAction>,
 ): Map<MediaSegmentType, MediaSegmentAction> = choice.actions.filter { (type, _) ->
 	val held = device[type]
-	type in choice.own || held == null || held == DEVICE_START || held == followed[type]
+	type in choice.own || held == null || held == deviceStart(type) || held == followed[type]
 }
 
 /** Apply the person's choice to this device (the app's own setting follows it). */

@@ -7,6 +7,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import org.jellyfin.sdk.model.api.MediaSegmentType.COMMERCIAL
 import org.jellyfin.sdk.model.api.MediaSegmentType.INTRO
 import org.jellyfin.sdk.model.api.MediaSegmentType.OUTRO
 import org.jellyfin.androidtv.ui.playback.segment.MediaSegmentAction.ASK_TO_SKIP
@@ -57,6 +58,27 @@ class TentacleSkipChoiceTests : FunSpec({
 		val now = TentacleSkipChoice(mapOf(INTRO to NOTHING, OUTRO to ASK_TO_SKIP), own = emptySet())
 		skipActionsToFollow(now, device = mapOf(INTRO to SKIP, OUTRO to ASK_TO_SKIP), followed = mapOf(INTRO to SKIP)) shouldBe
 			mapOf(INTRO to NOTHING, OUTRO to ASK_TO_SKIP)
+	}
+
+	// #875: ad breaks in Live TV recordings, Tentacle's skip_ads
+	test("commercials follow skip_ads; an older Tentacle without it leaves the device's own") {
+		tentacleSkipChoice("""{"skip_intro":"button","skip_credits":"button","skip_ads":"auto"}""")?.actions shouldBe
+			mapOf(INTRO to ASK_TO_SKIP, OUTRO to ASK_TO_SKIP, COMMERCIAL to SKIP)
+		tentacleSkipChoice("""{"skip_intro":"button","skip_credits":"off"}""")?.actions shouldBe
+			mapOf(INTRO to ASK_TO_SKIP, OUTRO to NOTHING)
+		tentacleSkipChoice("""{"skip_intro":"button","skip_credits":"off","skip_ads":"sometimes"}""")?.actions shouldBe
+			mapOf(INTRO to ASK_TO_SKIP, OUTRO to NOTHING)
+		tentacleSkipChoice(
+			"""{"skip_intro":"auto","skip_credits":"button","skip_ads":"off","own":{"skip_intro":false,"skip_ads":true}}""",
+		)?.own shouldBe setOf(COMMERCIAL)
+	}
+
+	test("the household's Skip commercial button reaches a TV that starts with nothing for commercials") {
+		val household = TentacleSkipChoice(mapOf(COMMERCIAL to ASK_TO_SKIP), own = emptySet())
+		skipActionsToFollow(household, device = mapOf(COMMERCIAL to NOTHING), followed = emptyMap()) shouldBe
+			mapOf(COMMERCIAL to ASK_TO_SKIP)
+		// Set to "skip" by hand on this TV: stays until the person chooses in Tentacle
+		skipActionsToFollow(household, device = mapOf(COMMERCIAL to SKIP), followed = emptyMap()) shouldBe emptyMap()
 	}
 
 	// #255: play start waited for Tentacle's answer, up to its 3 s call timeout, on every play.

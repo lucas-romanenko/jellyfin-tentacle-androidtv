@@ -6,6 +6,7 @@ import androidx.leanback.media.PlayerAdapter;
 import org.jellyfin.androidtv.auth.repository.UserRepository;
 import org.jellyfin.androidtv.ui.playback.CustomPlaybackOverlayFragment;
 import org.jellyfin.androidtv.ui.playback.PlaybackController;
+import org.jellyfin.androidtv.ui.playback.TentacleSubtitlesPlayer;
 import org.jellyfin.androidtv.util.Utils;
 import org.jellyfin.androidtv.util.apiclient.StreamHelper;
 import org.jellyfin.sdk.model.api.ChapterInfo;
@@ -106,6 +107,11 @@ public class VideoPlayerAdapter extends PlayerAdapter {
 
     public boolean hasSubs() {
         return StreamHelper.getSubtitleStreams(playbackController.getCurrentMediaSource()).size() > 0;
+    }
+
+    /** The CC button: tracks to pick, or a Tentacle title whose subtitles Tentacle gets (#251). */
+    public boolean showsSubtitleButton() {
+        return hasSubs() || TentacleSubtitlesPlayer.offersTentacleSubtitles(playbackController);
     }
 
     public boolean hasMultiAudio() {

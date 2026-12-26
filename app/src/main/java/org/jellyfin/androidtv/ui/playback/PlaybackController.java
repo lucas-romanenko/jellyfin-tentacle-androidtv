@@ -14,6 +14,7 @@ import androidx.media3.common.util.StuckPlayerException;
 import androidx.media3.common.util.UnstableApi;
 
 import org.jellyfin.androidtv.R;
+import android.widget.Toast;
 import org.jellyfin.androidtv.auth.repository.SessionRepository;
 import org.jellyfin.androidtv.auth.repository.ServerRepository;
 import org.jellyfin.androidtv.auth.model.Server;
@@ -158,6 +159,15 @@ public class PlaybackController implements PlaybackControllerNotifiable {
     // subtitle the server must draw onto a remote source's picture used (H1).
     @Nullable
     private UUID subtitlePickedFor;
+    // Subtitles Tentacle gets ready for the playing title (#251, TentacleSubtitlesPlayer.kt)
+    public final TentacleSubtitleWatch tentacleSubs = new TentacleSubtitleWatch();
+    // The language reopenWithSubtitle opens: its index is looked up again in the new answer
+    @Nullable
+    private String reopenSubtitleLanguage;
+    @Nullable
+    private UUID reopenSubtitleFor;
+    @Nullable
+    private String reopenSubtitlePath;
     // The current stream advanced at least once; before that, a server stream may still be
     // preparing, and is waited for in place up to SERVER_START_WAITS times per item (H1).
     private boolean streamHasPlayed = false;
@@ -820,7 +830,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
         } else if (forcedSubtitleIndex != null) {
             internalOptions.setSubtitleStreamIndex(forcedSubtitleIndex);
         }
-        if (preSelectedSubtitle != null || forcedSubtitleIndex != null) subtitlePickedFor = item.getId();
+        if (preSelectedSubtitle != null || (forcedSubtitleIndex != null && !reopenNotPicked)) subtitlePickedFor = item.getId();
         
         String preSelectedMediaSource = trackSelector.getValue().getSelectedMediaSource(itemIdString);
         if (preSelectedMediaSource != null) {
@@ -833,6 +843,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
             trackSelector.getValue().clearSelections();
         }
         
+        if (internalOptions.getMediaSourceId() == null && reopenSourceId != null) internalOptions.setMediaSourceId(reopenSourceId);
         if (internalOptions.getMediaSourceId() == null) {
             MediaSourceInfo currentMediaSource = getCurrentMediaSource();
             if (!isLiveTv && currentMediaSource != null) {
@@ -904,9 +915,35 @@ public class PlaybackController implements PlaybackControllerNotifiable {
                         playInternal(item, position, internalOptions);
                         return;
                     }
+                    // Reopened for a subtitle Tentacle added (#251): this answer numbers the streams
+                    // on its own; ask again once with its index for that language if it differs
+                    String subtitleLanguage = item.getId().equals(reopenSubtitleFor) ? reopenSubtitleLanguage : null;
+                    reopenSubtitleLanguage = null;
+                    reopenSubtitleFor = null;
+                    String subtitlePath = reopenSubtitlePath;
+                    reopenSubtitlePath = null;
+                    // (not after the H1 skip above set -1: that stands)
+                    if (subtitleLanguage != null && internalOptions.getSubtitleStreamIndex() != null && internalOptions.getSubtitleStreamIndex() >= 0) {
+                        Integer fixed = TentacleSubtitlesPlayer.subtitleIndexIn(internalResponse.getMediaSource(),
+                                internalOptions.getSubtitleStreamIndex(), subtitleLanguage, subtitlePath);
+                        if (fixed == null && mFragment != null && mFragment.getContext() != null)
+                            Toast.makeText(mFragment.getContext(), R.string.tentacle_subs_not_opened, Toast.LENGTH_LONG).show();
+                        // None in that language here: open without a subtitle, never an unchecked number
+                        int wanted = fixed != null ? fixed : -1;
+                        if (wanted != internalOptions.getSubtitleStreamIndex()) {
+                            Timber.i("Reopen: the %s subtitle is %d in this answer, asking again", subtitleLanguage, wanted);
+                            internalOptions.setSubtitleStreamIndex(wanted);
+                            playInternal(item, position, internalOptions);
+                            return;
+                        }
+                    }
                     playbackInfoRetries = 0;
                     mCurrentOptions = internalOptions;
                     if (internalOptions.getSubtitleStreamIndex() == null) burningSubs = internalResponse.getSubtitleDeliveryMethod() == SubtitleDeliveryMethod.ENCODE;
+                    // A subtitle Tentacle added, opened by reopenWithSubtitle: the server may draw it
+                    // onto the picture (a format the TV can't show), and None must then reopen (#251)
+                    else if (internalOptions.getSubtitleStreamIndex() >= 0 && RemoteSubtitlePolicy.subtitleDelivery(
+                            internalResponse.getMediaSource(), internalOptions.getSubtitleStreamIndex()) == SubtitleDeliveryMethod.ENCODE) burningSubs = true;
                     startItem(item, position, internalResponse);
                 }
 
@@ -948,6 +985,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
 
     private void handlePlaybackInfoError(Exception exception) {
         Timber.e(exception, "Error getting playback stream info");
+        clearReopenSubtitle();
         if (mFragment == null) return;
         if (!isLiveTv && PlayerErrorPolicy.isServerNotAnswering(exception)) {
             Utils.showToast(mFragment.getContext(), mFragment.getString(R.string.msg_server_not_answering));
@@ -1087,6 +1125,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
             mVideoManager.setMediaStreamInfo(subtitleApi, response, growingRecording && !growingStartAtLive);
         }
         if (isLiveTv) startLiveStallWatch();
+        TentacleSubtitlesPlayer.onTentacleSubtitlesStart(this, item);
 
         PlaybackControllerHelperKt.applyMediaSegments(this, item, () -> {
             // The player may have closed while the segments loaded (Back right after tuning)
@@ -1335,6 +1374,69 @@ public class PlaybackController implements PlaybackControllerNotifiable {
     /** Watch live on a recording still recording that hasn't reached live yet. */
     private boolean isGoingLive() {
         return growingStartAtLive || growingGoLivePending;
+    }
+
+    /**
+     * Open the playing title again where it is, with subtitle [index]: one Tentacle added after
+     * it opened (#251), which the open stream doesn't carry. [index] is a hint: the new answer's
+     * subtitle in [language] is opened (playInternal), whatever its number there. A stream the server converts is
+     * stopped there first, and the new one asked for only once that is answered, as for a retry
+     * (H1: otherwise two reads of a provider title run at once). Whether the new subtitle is
+     * drawn onto the picture is set from the new stream's answer (playInternal).
+     */
+    public boolean reopenWithSubtitle(int index, @NonNull String language, @Nullable String path, boolean userPicked) {
+        if (mCurrentOptions == null || !hasFragment() || mCurrentStreamInfo == null) return false;
+        // The same version of the title (one with several): buildExoPlayerOptions otherwise falls
+        // back to the item's first source once the stream is stopped
+        final String sourceId = getCurrentMediaSource() != null ? getCurrentMediaSource().getId() : null;
+        StreamInfo current = mCurrentStreamInfo;
+        BaseItemDto item = getCurrentlyPlayingItem();
+        final long position = stopToReopen();
+        burningSubs = false;
+        if (item != null && current.getPlayMethod() != PlayMethod.DIRECT_PLAY) {
+            reportingHelper.getValue().stopEncoding(mFragment, item, current);
+            startSpinner();
+            reportingHelper.getValue().whenStopReported(mFragment, () -> {
+                if (mFragment != null && mPlaybackState == PlaybackState.IDLE) playReopen(position, index, userPicked, sourceId, language, path);
+                else clearReopenSubtitle();  // another play won meanwhile: it keeps its own subtitle
+            });
+        } else {
+            playReopen(position, index, userPicked, sourceId, language, path);
+        }
+        return true;
+    }
+
+    // A subtitle turned on by itself isn't the person's pick: the H1 rule against drawing one onto
+    // a remote source's picture still applies to it (buildExoPlayerOptions)
+    private boolean reopenNotPicked = false;
+    @Nullable
+    private String reopenSourceId;
+
+    // The subtitle number is set only now, when this reopen plays: a play that won meanwhile
+    // never gets it
+    private void playReopen(long position, int index, boolean userPicked, @Nullable String sourceId,
+                            @NonNull String language, @Nullable String path) {
+        if (mCurrentOptions != null) mCurrentOptions.setSubtitleStreamIndex(index);
+        // Only this play's answer looks the language up (playInternal)
+        reopenSubtitleLanguage = language;
+        reopenSubtitlePath = path;
+        reopenSubtitleFor = getCurrentlyPlayingItem() != null ? getCurrentlyPlayingItem().getId() : null;
+        reopenNotPicked = !userPicked;
+        if (!userPicked) subtitlePickedFor = null;
+        reopenSourceId = sourceId;
+        try {
+            play(position, index);
+        } finally {
+            reopenNotPicked = false;
+            reopenSourceId = null;
+        }
+    }
+
+    private void clearReopenSubtitle() {
+        reopenSubtitleLanguage = null;
+        reopenSubtitleFor = null;
+        reopenSubtitlePath = null;
+        tentacleSubs.reopened();
     }
 
     /**

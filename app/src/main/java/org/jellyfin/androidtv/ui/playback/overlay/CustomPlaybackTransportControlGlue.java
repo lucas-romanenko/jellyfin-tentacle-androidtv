@@ -245,6 +245,16 @@ public class CustomPlaybackTransportControlGlue extends PlaybackTransportControl
         this.secondaryActionsAdapter = secondaryActionsAdapter;
     }
 
+    /**
+     * The CC button wasn't shown when the player opened (Tentacle's plugin not known yet: the app
+     * opened straight onto a title) and now is wanted (#251): lay the buttons out again.
+     */
+    public void showSubtitleAction() {
+        if (primaryActionsAdapter == null || primaryActionsAdapter.indexOf(closedCaptionsAction) >= 0) return;
+        if (!getPlayerAdapter().showsSubtitleButton()) return;
+        addMediaActions();
+    }
+
     void addMediaActions() {
         if (primaryActionsAdapter.size() > 0)
             primaryActionsAdapter.clear();
@@ -260,7 +270,7 @@ public class CustomPlaybackTransportControlGlue extends PlaybackTransportControl
             primaryActionsAdapter.add(fastForwardAction);
         }
 
-        if (playerAdapter.hasSubs()) {
+        if (playerAdapter.showsSubtitleButton()) {
             primaryActionsAdapter.add(closedCaptionsAction);
         }
 
@@ -415,7 +425,7 @@ public class CustomPlaybackTransportControlGlue extends PlaybackTransportControl
 
         VideoPlayerAdapter playerAdapter = getPlayerAdapter();
 
-        if (playerAdapter.hasSubs() && keyCode == KeyEvent.KEYCODE_CAPTIONS) {
+        if (playerAdapter.showsSubtitleButton() && keyCode == KeyEvent.KEYCODE_CAPTIONS) {
             closedCaptionsAction.handleClickAction(playbackController, getPlayerAdapter(), getContext(), v);
         }
         if (playerAdapter.hasMultiAudio() && keyCode == KeyEvent.KEYCODE_MEDIA_AUDIO_TRACK) {

@@ -397,6 +397,11 @@ private suspend fun PlaybackController.arrive(id: UUID, prefs: SubtitlePrefs, re
 	val language = track.language ?: return true
 	fun wanted() = turnsOnByItself(prefs, language, audioLanguage(), watch.asked, showing = fullSubtitleShowing(), turnedOff = watch.turnedOff)
 	Timber.i("Tentacle subtitles: %s ready (track %d in the item), turning on: %s", language, track.index, wanted())
-	if (wanted()) reopenWhenPlaying(id, track, userPicked = watch.asked.any { sameLanguage(it, language) }) { wanted() }
+	// In its own coroutine: the watch keeps reading the status meanwhile (it may wait for unpause)
+	if (wanted()) watch.job?.let { parent ->
+		fragment?.lifecycleScope?.launch(parent) {
+			reopenWhenPlaying(id, track, userPicked = watch.asked.any { sameLanguage(it, language) }) { wanted() }
+		}
+	}
 	return true
 }

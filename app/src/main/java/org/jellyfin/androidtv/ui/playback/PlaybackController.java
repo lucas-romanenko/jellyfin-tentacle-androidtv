@@ -843,6 +843,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
             trackSelector.getValue().clearSelections();
         }
         
+        if (internalOptions.getMediaSourceId() == null && reopenSourceId != null) internalOptions.setMediaSourceId(reopenSourceId);
         if (internalOptions.getMediaSourceId() == null) {
             MediaSourceInfo currentMediaSource = getCurrentMediaSource();
             if (!isLiveTv && currentMediaSource != null) {
@@ -1384,7 +1385,9 @@ public class PlaybackController implements PlaybackControllerNotifiable {
      */
     public boolean reopenWithSubtitle(int index, @NonNull String language, @Nullable String path, boolean userPicked) {
         if (mCurrentOptions == null || !hasFragment() || mCurrentStreamInfo == null) return false;
-        final Integer previousIndex = mCurrentOptions.getSubtitleStreamIndex();
+        // The same version of the title (one with several): buildExoPlayerOptions otherwise falls
+        // back to the item's first source once the stream is stopped
+        final String sourceId = getCurrentMediaSource() != null ? getCurrentMediaSource().getId() : null;
         reopenSubtitleLanguage = language;
         reopenSubtitlePath = path;
         reopenSubtitleFor = getCurrentlyPlayingItem() != null ? getCurrentlyPlayingItem().getId() : null;
@@ -1392,20 +1395,15 @@ public class PlaybackController implements PlaybackControllerNotifiable {
         BaseItemDto item = getCurrentlyPlayingItem();
         final long position = stopToReopen();
         burningSubs = false;
-        mCurrentOptions.setSubtitleStreamIndex(index);
         if (item != null && current.getPlayMethod() != PlayMethod.DIRECT_PLAY) {
             reportingHelper.getValue().stopEncoding(mFragment, item, current);
             startSpinner();
             reportingHelper.getValue().whenStopReported(mFragment, () -> {
-                if (mFragment != null && mPlaybackState == PlaybackState.IDLE) playReopen(position, index, userPicked);
-                else {
-                    // Another play won meanwhile: it keeps the subtitle it had, never this number
-                    if (mCurrentOptions != null) mCurrentOptions.setSubtitleStreamIndex(previousIndex);
-                    clearReopenSubtitle();
-                }
+                if (mFragment != null && mPlaybackState == PlaybackState.IDLE) playReopen(position, index, userPicked, sourceId);
+                else clearReopenSubtitle();  // another play won meanwhile: it keeps its own subtitle
             });
         } else {
-            playReopen(position, index, userPicked);
+            playReopen(position, index, userPicked, sourceId);
         }
         return true;
     }
@@ -1413,13 +1411,21 @@ public class PlaybackController implements PlaybackControllerNotifiable {
     // A subtitle turned on by itself isn't the person's pick: the H1 rule against drawing one onto
     // a remote source's picture still applies to it (buildExoPlayerOptions)
     private boolean reopenNotPicked = false;
+    @Nullable
+    private String reopenSourceId;
 
-    private void playReopen(long position, int index, boolean userPicked) {
+    // The subtitle number is set only now, when this reopen plays: a play that won meanwhile
+    // never gets it
+    private void playReopen(long position, int index, boolean userPicked, @Nullable String sourceId) {
+        if (mCurrentOptions != null) mCurrentOptions.setSubtitleStreamIndex(index);
         reopenNotPicked = !userPicked;
+        if (!userPicked) subtitlePickedFor = null;
+        reopenSourceId = sourceId;
         try {
             play(position, index);
         } finally {
             reopenNotPicked = false;
+            reopenSourceId = null;
         }
     }
 

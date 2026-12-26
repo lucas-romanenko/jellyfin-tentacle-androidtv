@@ -140,6 +140,10 @@ public class PlaybackController implements PlaybackControllerNotifiable {
     @Nullable
     private Runnable growingWait;
     private final LiveTuneAttempts liveTunes = new LiveTuneAttempts();
+    // The channel a switch is on its way to, from the key press until it is opened: its item is
+    // read and the old stream's stop awaited, while getCurrentlyPlayingItem() is still the old one
+    @Nullable
+    private UUID switchingToChannel;
     private boolean directStreamLiveTv;
     private int playbackRetries = 0;
     private long lastPlaybackError = 0;
@@ -336,6 +340,15 @@ public class PlaybackController implements PlaybackControllerNotifiable {
         directStreamLiveTv = userPreferences.getValue().get(UserPreferences.Companion.getLiveTvDirectPlayEnabled());
     }
 
+    @Nullable
+    public UUID getSwitchingToChannel() {
+        return switchingToChannel;
+    }
+
+    public void setSwitchingToChannel(@Nullable UUID id) {
+        switchingToChannel = id;
+    }
+
     public void setItems(List<BaseItemDto> items) {
         mItems = items;
         mCurrentIndex = 0;
@@ -519,7 +532,8 @@ public class PlaybackController implements PlaybackControllerNotifiable {
                 // attempt, or the new stream can be left open for good (#50).
                 startSpinner();
                 reportingHelper.getValue().whenStopReported(mFragment, () -> {
-                    if (mFragment != null && mPlaybackState == PlaybackState.IDLE) play(position);
+                    // Unless the person picked another channel meanwhile: that one opens instead
+                    if (switchingToChannel == null && mFragment != null && mPlaybackState == PlaybackState.IDLE) play(position);
                 });
             } else if (mFragment != null && failedItem != null && failedStream != null
                     && failedStream.getPlayMethod() != PlayMethod.DIRECT_PLAY) {

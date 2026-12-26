@@ -1,6 +1,7 @@
 package org.jellyfin.androidtv.ui.browsing.v2
 
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +36,17 @@ data class FavoritesBrowseUiState(
 	val refocus: String? = null,
 )
 
+/**
+ * The "See all" page of one row (#1123): its sort and "Not watched yet" are this visit's only,
+ * the next opening starts again at the row's first sort.
+ */
+data class FavoritePage(
+	val kind: FavoriteRowKind,
+	val sort: FavoriteSort = sortsFor(kind).first(),
+	val notWatched: Boolean = false,
+	val seed: Long = 1,
+)
+
 class FavoritesBrowseViewModel(
 	val api: ApiClient,
 	private val liveTvPreferences: LiveTvPreferences,
@@ -54,6 +66,47 @@ class FavoritesBrowseViewModel(
 		private set
 	var lastFocusedIndex = 0
 		private set
+
+	private val _page = MutableStateFlow<FavoritePage?>(null)
+	/** The row opened as a page, null = the rows. Kept while a details page is on top. */
+	val page: StateFlow<FavoritePage?> = _page.asStateFlow()
+	var pageGridState = LazyGridState()
+		private set
+	/** The page's last focused title, to come back to it from its details page. */
+	var pageFocusedId: String? = null
+
+	fun openPage(kind: FavoriteRowKind) {
+		pageGridState = LazyGridState()
+		pageFocusedId = null
+		_page.value = FavoritePage(kind)
+	}
+
+	/** Back to the rows, onto the row's "See all" card. */
+	fun closePage() {
+		val kind = _page.value?.kind ?: return
+		lastFocusedId = seeAllKey(kind)
+		lastFocusedKind = kind
+		lastFocusedIndex = 0
+		_page.value = null
+	}
+
+	/** Picking Surprise me again shuffles again. */
+	fun setSort(sort: FavoriteSort) {
+		val page = _page.value ?: return
+		val seed = if (sort == FavoriteSort.SURPRISE) System.nanoTime() else page.seed
+		_page.value = page.copy(sort = sort, seed = seed)
+	}
+
+	fun toggleNotWatched() {
+		val page = _page.value ?: return
+		_page.value = page.copy(notWatched = !page.notWatched)
+	}
+
+	fun setSeeAllFocused(kind: FavoriteRowKind) {
+		lastFocusedId = seeAllKey(kind)
+		lastFocusedKind = kind
+		lastFocusedIndex = 0
+	}
 
 	/** The ids shown as favourites, for [favoritesChanged]. */
 	var shownIds: Set<String> = emptySet()

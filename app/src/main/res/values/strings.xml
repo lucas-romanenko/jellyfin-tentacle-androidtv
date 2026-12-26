@@ -1119,6 +1119,16 @@
     <string name="msg_guide_no_favorites">No favorite channels yet. In All, hold OK on a channel’s name to add it here.</string>
     <string name="msg_guide_channels_count">%1$s of %2$s channels</string>
     <string name="lbl_favorites_channels">Channels</string>
+    <!-- A long Favorites row as a page (#1123), the words of Tentacle web's Favorites -->
+    <string name="lbl_favorites_see_all">See all</string>
+    <string name="lbl_favorites_not_watched_yet">Not watched yet</string>
+    <string name="lbl_favorites_sort_channel_number">Channel number</string>
+    <string name="lbl_favorites_sort_a_to_z">A to Z</string>
+    <string name="lbl_favorites_sort_newest">Newest first</string>
+    <string name="lbl_favorites_sort_best_rated">Best rated</string>
+    <string name="lbl_favorites_sort_shortest">Shortest first</string>
+    <string name="lbl_favorites_sort_surprise">Surprise me</string>
+    <string name="msg_favorites_nothing_matches">Nothing here matches.</string>
     <string name="msg_no_favorites">No favorites yet. Movies, shows and channels you add to your favorites show up here.</string>
     <!-- Multi-view: 2-4 Live TV channels at once -->
     <string name="lbl_multiview">Multi-view</string>

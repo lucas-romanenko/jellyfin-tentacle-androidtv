@@ -59,7 +59,7 @@ fun favoritesChanged(shown: Set<String>, changes: List<Pair<String, Boolean>>): 
 	changes.any { (id, favorite) -> favorite != (id in shown) }
 
 /**
- * The card to focus: [lastId] while it is still a favourite, else the card now at [lastIndex] in
+ * The card to focus: [lastId] while it is still a favourite (or a "See all" card still shown), else the card now at [lastIndex] in
  * the row it was in (its neighbour, when it was just removed), else the first card. Null when
  * there are no favourites.
  */
@@ -70,7 +70,107 @@ fun favoriteFocusTarget(
 	lastIndex: Int,
 ): String? {
 	if (lastId != null && rows.any { row -> row.items.any { it.id.toString() == lastId } }) return lastId
+	// The "See all" card, while its row is still long enough to have one
+	if (lastId != null && rows.any { hasSeeAll(it) && seeAllKey(it.kind) == lastId }) return lastId
 	val row = rows.firstOrNull { it.kind == lastKind }
 	if (row != null) return row.items[lastIndex.coerceIn(0, row.items.size - 1)].id.toString()
 	return rows.firstOrNull()?.items?.firstOrNull()?.id?.toString()
 }
+
+// ── A long row as a page ("See all", #1123) ────────────────────────────────────────────────
+// As Tentacle web's Favorites (tentacle-favorites.js): a row of more than [SEE_ALL_OVER] titles
+// gets a "See all N" card before its first title; it opens the whole row as a page with sorts and
+// "Not watched yet". Drawn from the list the screen already holds; nothing is saved.
+
+/** A row longer than this gets the "See all" card; rows of 20 or fewer look as before. */
+const val SEE_ALL_OVER = 20
+
+fun hasSeeAll(row: FavoriteRow): Boolean = row.items.size > SEE_ALL_OVER
+
+/** The focus key of a row's "See all" card (never a Jellyfin id). */
+fun seeAllKey(kind: FavoriteRowKind): String = "see-all:" + kind.name
+
+/** The sorts of the page, with the web's words. */
+enum class FavoriteSort {
+	CHANNEL_NUMBER,
+	A_TO_Z,
+	NEWEST,
+	BEST_RATED,
+	SHORTEST,
+	SURPRISE,
+}
+
+/** The sorts a row offers, the first being the one the page opens with (as the web's sortsFor). */
+fun sortsFor(kind: FavoriteRowKind): List<FavoriteSort> = when (kind) {
+	FavoriteRowKind.CHANNELS -> listOf(FavoriteSort.CHANNEL_NUMBER, FavoriteSort.A_TO_Z)
+	FavoriteRowKind.MOVIES -> listOf(FavoriteSort.A_TO_Z, FavoriteSort.NEWEST, FavoriteSort.BEST_RATED, FavoriteSort.SHORTEST, FavoriteSort.SURPRISE)
+	FavoriteRowKind.SHOWS -> listOf(FavoriteSort.A_TO_Z, FavoriteSort.NEWEST, FavoriteSort.BEST_RATED, FavoriteSort.SURPRISE)
+}
+
+/** Channels have no watched state: "Not watched yet" is for films and shows only. */
+fun offersNotWatched(kind: FavoriteRowKind): Boolean = kind != FavoriteRowKind.CHANNELS
+
+private fun fold(text: String?): String =
+	java.text.Normalizer.normalize(text.orEmpty(), java.text.Normalizer.Form.NFD)
+		.replace(Regex("\\p{Mn}+"), "")
+		.lowercase()
+
+private fun sortName(item: BaseItemDto): String = fold(item.sortName ?: item.name)
+
+/** Release time as the web: the premiere date, else 1 January of the year. */
+private fun released(item: BaseItemDto): Long? =
+	item.premiereDate?.toLocalDate()?.toEpochDay()
+		?: item.productionYear?.let { java.time.LocalDate.of(it, 1, 1).toEpochDay() }
+
+/** A channel number as a sortable value: "5.1" → 5.1; none or not a number = null. */
+private fun channelNumber(item: BaseItemDto): Double? = item.number?.trim()?.toDoubleOrNull()
+
+/** Values first (larger first when [desc]), titles without one last, then A to Z. */
+private fun <T : Comparable<T>> byValue(desc: Boolean, get: (BaseItemDto) -> T?): Comparator<BaseItemDto> =
+	Comparator { a, b ->
+		val va = get(a)
+		val vb = get(b)
+		when {
+			(va == null) != (vb == null) -> if (va == null) 1 else -1
+			va != null && vb != null && va != vb -> if (desc) vb.compareTo(va) else va.compareTo(vb)
+			else -> sortName(a).compareTo(sortName(b))
+		}
+	}
+
+/**
+ * Surprise me: an order made from each title's id and [seed], so a live update (a title added or
+ * gone) doesn't reshuffle the rest of what's on screen; another seed, another order.
+ */
+private fun surpriseKey(item: BaseItemDto, seed: Long): Long {
+	var x = item.id.mostSignificantBits xor item.id.leastSignificantBits xor (seed * -0x61c8864680b583ebL)
+	x = (x xor (x ushr 33)) * -0xae502812aa7333L
+	x = (x xor (x ushr 33)) * -0x3b314601e57a13adL
+	return x xor (x ushr 33)
+}
+
+/**
+ * What the page shows: the row's [items], only the not yet watched ones when [notWatched] (films and
+ * shows; Jellyfin's Played, which for a show means every episode watched), in [sort] order.
+ */
+fun favoritePageItems(
+	kind: FavoriteRowKind,
+	items: List<BaseItemDto>,
+	sort: FavoriteSort,
+	notWatched: Boolean,
+	seed: Long = 1,
+): List<BaseItemDto> {
+	val offered = sortsFor(kind)
+	val by = if (sort in offered) sort else offered.first()
+	val list = if (notWatched && offersNotWatched(kind)) items.filter { it.userData?.played != true } else items
+	return when (by) {
+		FavoriteSort.CHANNEL_NUMBER -> list.sortedWith(byValue(desc = false, ::channelNumber))
+		FavoriteSort.A_TO_Z -> list.sortedWith(byValue<String>(desc = false) { null })
+		FavoriteSort.NEWEST -> list.sortedWith(byValue(desc = true, ::released))
+		FavoriteSort.BEST_RATED -> list.sortedWith(byValue(desc = true) { it.communityRating })
+		FavoriteSort.SHORTEST -> list.sortedWith(byValue(desc = false) { it.runTimeTicks?.takeIf { t -> t > 0 } })
+		FavoriteSort.SURPRISE -> list.sortedBy { surpriseKey(it, seed) }
+	}
+}
+
+/** The page's count: "112", or "40 of 112" while "Not watched yet" leaves some out. */
+fun favoritePageCount(shown: Int, total: Int): String = if (shown == total) "$total" else "$shown of $total"

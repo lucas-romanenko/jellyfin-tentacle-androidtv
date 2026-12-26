@@ -6,6 +6,7 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -81,6 +85,7 @@ import org.koin.android.ext.android.inject
 import org.koin.androidx.viewmodel.ext.android.viewModel
 import org.tentacle.server.core.model.ServerType
 import timber.log.Timber
+import java.text.NumberFormat
 import java.time.Duration
 import java.time.LocalDateTime
 import kotlin.time.Duration.Companion.seconds
@@ -147,7 +152,10 @@ class FavoritesBrowseFragment : Fragment() {
 								val me = sessionRepository.currentSession.value?.userId
 								if (me != null && data.userId != me) return@collect
 								val changes = data.userDataList.map { it.itemId.toString() to it.isFavorite }
-								if (favoritesChanged(viewModel.shownIds, changes)) refreshSoon(FAVORITE_SETTLE_MS)
+								// While a page shows "Not watched yet", a title watched elsewhere leaves it
+								val watchedChange = viewModel.page.value?.notWatched == true &&
+									data.userDataList.any { it.itemId.toString() in viewModel.shownIds }
+								if (favoritesChanged(viewModel.shownIds, changes) || watchedChange) refreshSoon(FAVORITE_SETTLE_MS)
 							}
 						} catch (e: CancellationException) {
 							throw e
@@ -174,6 +182,13 @@ class FavoritesBrowseFragment : Fragment() {
 
 	@Composable
 	private fun FavoritesContent() {
+		val page by viewModel.page.collectAsState()
+		val open = page
+		if (open != null) FavoritePageContent(open) else FavoritesRowsContent()
+	}
+
+	@Composable
+	private fun FavoritesRowsContent() {
 		val uiState by viewModel.uiState.collectAsState()
 		val homeFocus = remember { FocusRequester() }
 		// One per card, to put focus back on a card by id (opening, back from a page, Down from the top bar)
@@ -291,6 +306,16 @@ class FavoritesBrowseFragment : Fragment() {
 						horizontalArrangement = Arrangement.spacedBy(13.dp),
 						contentPadding = PaddingValues(horizontal = 60.dp),
 					) {
+						// More than 20: "See all N" before the first title (focus still opens on the title)
+						if (hasSeeAll(row)) item(key = seeAllKey(row.kind), contentType = "seeAll") {
+							SeeAllCard(
+								kind = row.kind,
+								count = row.items.size,
+								onClick = { viewModel.openPage(row.kind) },
+								onFocused = { viewModel.setSeeAllFocused(row.kind) },
+								modifier = Modifier.focusRequester(cardFocus.getOrPut(seeAllKey(row.kind)) { FocusRequester() }),
+							)
+						}
 						itemsIndexed(row.items, key = { _, item -> item.id }, contentType = { _, _ -> row.kind.name }) { index, item ->
 							val modifier = Modifier.focusRequester(cardFocus.getOrPut(item.id.toString()) { FocusRequester() })
 							val onFocused = { viewModel.setFocusedItem(item, row.kind, index) }
@@ -318,9 +343,15 @@ class FavoritesBrowseFragment : Fragment() {
 	}
 
 	@Composable
-	private fun ItemCard(item: BaseItemDto, kind: FavoriteRowKind, onFocused: () -> Unit, modifier: Modifier) {
-		val width = if (kind.wide) WIDE_WIDTH else POSTER_WIDTH
-		val height = if (kind.wide) WIDE_HEIGHT else POSTER_HEIGHT
+	private fun ItemCard(
+		item: BaseItemDto,
+		kind: FavoriteRowKind,
+		onFocused: () -> Unit,
+		modifier: Modifier,
+		width: Int = if (kind.wide) WIDE_WIDTH else POSTER_WIDTH,
+		height: Int = if (kind.wide) WIDE_HEIGHT else POSTER_HEIGHT,
+		subtitle: String = "",
+	) {
 		val px = rememberCardPx(width, height)
 		val imageUrl = remember(item.id, item.imageTags, px, kind) {
 			if (kind.wide) wideImageUrl(item, px) else posterImageUrl(item, px)
@@ -332,8 +363,8 @@ class FavoritesBrowseFragment : Fragment() {
 			onMenu = null,
 			onFocused = onFocused,
 			title = item.name.orEmpty(),
-			// The name only: three rows fit on the screen with nothing cut off
-			subtitle = "",
+			// The rows: the name only, three rows fit on the screen with nothing cut off
+			subtitle = subtitle,
 			modifier = modifier,
 		) {
 			if (imageUrl != null) {
@@ -400,6 +431,190 @@ class FavoritesBrowseFragment : Fragment() {
 		}
 	}
 
+	/** A long row's first card (#1123): the count and the row's name, "See all" under it. */
+	@Composable
+	private fun SeeAllCard(kind: FavoriteRowKind, count: Int, onClick: () -> Unit, onFocused: () -> Unit, modifier: Modifier) {
+		GuideCardFrame(
+			width = if (kind.wide) WIDE_WIDTH else POSTER_WIDTH,
+			height = if (kind.wide) WIDE_HEIGHT else POSTER_HEIGHT,
+			onClick = onClick,
+			onMenu = null,
+			onFocused = onFocused,
+			title = stringResource(R.string.lbl_favorites_see_all),
+			subtitle = "",
+			modifier = modifier,
+		) {
+			Column(
+				modifier = Modifier
+					.fillMaxSize()
+					.background(GuideChipBackground),
+				verticalArrangement = Arrangement.Center,
+				horizontalAlignment = Alignment.CenterHorizontally,
+			) {
+				Text(text = NumberFormat.getIntegerInstance().format(count), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
+				Text(text = stringResource(rowTitle(kind)), fontSize = 11.sp, color = GuideTextMuted)
+			}
+		}
+	}
+
+	/**
+	 * A long row as a page (#1123), as Tentacle web's "See all": the row's name and count, its sorts
+	 * and "Not watched yet" as the guide's switch chips, then every title in a grid. Drawn from the
+	 * rows already loaded, so it opens at once and follows the same live updates. Back returns to
+	 * the row's "See all" card. No search: typing on a remote is slow and the app's Search finds
+	 * any title; the sorts and the filter are what a long row needs.
+	 */
+	@Composable
+	private fun FavoritePageContent(page: FavoritePage) {
+		val uiState by viewModel.uiState.collectAsState()
+		val all = remember(uiState.rows, page.kind) { uiState.rows.firstOrNull { it.kind == page.kind }?.items.orEmpty() }
+		val shown = remember(all, page) { favoritePageItems(page.kind, all, page.sort, page.notWatched, page.seed) }
+		val gridState = viewModel.pageGridState
+		val cardFocus = remember { HashMap<String, FocusRequester>() }
+		val firstChipFocus = remember { FocusRequester() }
+		var gridHasFocus by remember { mutableStateOf(false) }
+		val now = rememberMinute()
+		val wide = page.kind.wide || page.kind == FavoriteRowKind.CHANNELS
+		val cardWidth = if (wide) WIDE_WIDTH else PAGE_POSTER_WIDTH
+
+		BackHandler { viewModel.closePage() }
+
+		Column(
+			modifier = Modifier
+				.fillMaxSize()
+				.background(GuideBackground),
+		) {
+			Row(
+				modifier = Modifier
+					.fillMaxWidth()
+					.padding(start = 24.dp, end = 32.dp, top = 14.dp)
+					.height(34.dp),
+				verticalAlignment = Alignment.CenterVertically,
+			) {
+				Text(text = stringResource(rowTitle(page.kind)), fontSize = 23.sp, fontWeight = FontWeight.Bold, color = Color.White)
+				Spacer(modifier = Modifier.width(10.dp))
+				Text(text = favoritePageCount(shown.size, all.size), fontSize = 16.sp, color = GuideTextMuted)
+				Spacer(modifier = Modifier.weight(1f))
+				HomeButton(onClick = { navigationRepository.navigate(Destinations.home) })
+				Spacer(modifier = Modifier.width(12.dp))
+				val time by rememberCurrentTime()
+				Text(text = time, fontSize = 20.sp, fontWeight = FontWeight.Light, color = Color.White)
+			}
+
+			Row(
+				modifier = Modifier.padding(start = 60.dp, top = 10.dp, bottom = 4.dp),
+				verticalAlignment = Alignment.CenterVertically,
+			) {
+				ChipGroup {
+					sortsFor(page.kind).forEachIndexed { index, sort ->
+						SwitchChip(
+							label = stringResource(sortLabel(sort)),
+							count = null,
+							selected = sort == page.sort,
+							onClick = { viewModel.setSort(sort) },
+							modifier = if (index == 0) Modifier.focusRequester(firstChipFocus) else Modifier,
+						)
+					}
+				}
+				if (offersNotWatched(page.kind)) {
+					Spacer(modifier = Modifier.width(12.dp))
+					ChipGroup {
+						SwitchChip(
+							label = stringResource(R.string.lbl_favorites_not_watched_yet),
+							count = null,
+							selected = page.notWatched,
+							onClick = { viewModel.toggleNotWatched() },
+						)
+					}
+				}
+			}
+
+			Box(
+				modifier = Modifier
+					.weight(1f)
+					.fillMaxWidth()
+					.onFocusChanged { gridHasFocus = it.hasFocus },
+			) {
+				if (shown.isEmpty()) {
+					Text(
+						text = stringResource(R.string.msg_favorites_nothing_matches),
+						fontSize = 16.sp,
+						color = GuideTextMuted,
+						modifier = Modifier.padding(start = 60.dp, top = 24.dp),
+					)
+				} else {
+					LazyVerticalGrid(
+						columns = GridCells.FixedSize(cardWidth.dp),
+						state = gridState,
+						modifier = Modifier.fillMaxSize(),
+						contentPadding = PaddingValues(start = 60.dp, end = 60.dp, top = 12.dp, bottom = 24.dp),
+						horizontalArrangement = Arrangement.spacedBy(13.dp),
+						verticalArrangement = Arrangement.spacedBy(14.dp),
+					) {
+						items(shown, key = { it.id }, contentType = { page.kind.name }) { item ->
+							val id = item.id.toString()
+							val modifier = Modifier.focusRequester(cardFocus.getOrPut(id) { FocusRequester() })
+							val onFocused = { viewModel.pageFocusedId = id }
+							if (wide || item.type == BaseItemKind.TV_CHANNEL) {
+								ChannelCard(item, now, onFocused, modifier)
+							} else {
+								ItemCard(
+									item, page.kind, onFocused, modifier,
+									width = PAGE_POSTER_WIDTH,
+									height = PAGE_POSTER_HEIGHT,
+									subtitle = item.productionYear?.toString().orEmpty(),
+								)
+							}
+						}
+					}
+				}
+			}
+		}
+
+		// Opening: the first title; back from a title's details page: that title
+		LaunchedEffect(Unit) {
+			val target = viewModel.pageFocusedId?.takeIf { id -> shown.any { it.id.toString() == id } }
+				?: shown.firstOrNull()?.id?.toString()
+			if (target != null) cardFocus.getOrPut(target) { FocusRequester() }.requestFocusSettled(isFocused = { gridHasFocus })
+			else runCatching { firstChipFocus.requestFocus() }
+		}
+
+		// Another sort or the filter: the grid starts at the top again (focus stays on the chip)
+		val order = Triple(page.sort, page.notWatched, page.seed)
+		var shownOrder by remember { mutableStateOf(order) }
+		LaunchedEffect(order) {
+			if (order != shownOrder) {
+				shownOrder = order
+				gridState.scrollToItem(0)
+			}
+		}
+	}
+
+	/** The guide's switch frame around a group of chips. */
+	@Composable
+	private fun ChipGroup(content: @Composable () -> Unit) {
+		Row(
+			modifier = Modifier
+				.height(34.dp)
+				.clip(RoundedCornerShape(5.dp))
+				.background(GuideChipBackground)
+				.border(1.dp, GuideChipStroke, RoundedCornerShape(5.dp))
+				.padding(2.dp),
+			horizontalArrangement = Arrangement.spacedBy(2.dp),
+		) {
+			content()
+		}
+	}
+
+	private fun sortLabel(sort: FavoriteSort): Int = when (sort) {
+		FavoriteSort.CHANNEL_NUMBER -> R.string.lbl_favorites_sort_channel_number
+		FavoriteSort.A_TO_Z -> R.string.lbl_favorites_sort_a_to_z
+		FavoriteSort.NEWEST -> R.string.lbl_favorites_sort_newest
+		FavoriteSort.BEST_RATED -> R.string.lbl_favorites_sort_best_rated
+		FavoriteSort.SHORTEST -> R.string.lbl_favorites_sort_shortest
+		FavoriteSort.SURPRISE -> R.string.lbl_favorites_sort_surprise
+	}
+
 	@Composable
 	private fun androidx.compose.foundation.layout.BoxScope.ProgressLine(fraction: Float) {
 		Box(
@@ -448,6 +663,9 @@ class FavoritesBrowseFragment : Fragment() {
 		const val POSTER_HEIGHT = 108
 		const val WIDE_WIDTH = 144
 		const val WIDE_HEIGHT = 81
+		// The "See all" page: seven posters across, two rows and a half on the screen
+		const val PAGE_POSTER_WIDTH = 108
+		const val PAGE_POSTER_HEIGHT = 162
 
 		/** Jellyfin sends UserDataChanged per item: one read for a burst (several stars at once). */
 		const val FAVORITE_SETTLE_MS = 300L

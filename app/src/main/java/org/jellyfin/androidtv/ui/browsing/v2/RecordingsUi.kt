@@ -157,7 +157,7 @@ fun RecordingsTopBar(
 }
 
 @Composable
-private fun SwitchChip(
+internal fun SwitchChip(
 	label: String,
 	count: Int?,
 	selected: Boolean,

@@ -830,7 +830,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
         } else if (forcedSubtitleIndex != null) {
             internalOptions.setSubtitleStreamIndex(forcedSubtitleIndex);
         }
-        if (preSelectedSubtitle != null || forcedSubtitleIndex != null) subtitlePickedFor = item.getId();
+        if (preSelectedSubtitle != null || (forcedSubtitleIndex != null && !reopenNotPicked)) subtitlePickedFor = item.getId();
         
         String preSelectedMediaSource = trackSelector.getValue().getSelectedMediaSource(itemIdString);
         if (preSelectedMediaSource != null) {
@@ -983,6 +983,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
 
     private void handlePlaybackInfoError(Exception exception) {
         Timber.e(exception, "Error getting playback stream info");
+        clearReopenSubtitle();
         if (mFragment == null) return;
         if (!isLiveTv && PlayerErrorPolicy.isServerNotAnswering(exception)) {
             Utils.showToast(mFragment.getContext(), mFragment.getString(R.string.msg_server_not_answering));
@@ -1381,8 +1382,9 @@ public class PlaybackController implements PlaybackControllerNotifiable {
      * (H1: otherwise two reads of a provider title run at once). Whether the new subtitle is
      * drawn onto the picture is set from the new stream's answer (playInternal).
      */
-    public boolean reopenWithSubtitle(int index, @NonNull String language, @Nullable String path) {
+    public boolean reopenWithSubtitle(int index, @NonNull String language, @Nullable String path, boolean userPicked) {
         if (mCurrentOptions == null || !hasFragment() || mCurrentStreamInfo == null) return false;
+        final Integer previousIndex = mCurrentOptions.getSubtitleStreamIndex();
         reopenSubtitleLanguage = language;
         reopenSubtitlePath = path;
         reopenSubtitleFor = getCurrentlyPlayingItem() != null ? getCurrentlyPlayingItem().getId() : null;
@@ -1395,18 +1397,37 @@ public class PlaybackController implements PlaybackControllerNotifiable {
             reportingHelper.getValue().stopEncoding(mFragment, item, current);
             startSpinner();
             reportingHelper.getValue().whenStopReported(mFragment, () -> {
-                if (mFragment != null && mPlaybackState == PlaybackState.IDLE) play(position, index);
+                if (mFragment != null && mPlaybackState == PlaybackState.IDLE) playReopen(position, index, userPicked);
                 else {
-                    reopenSubtitleLanguage = null;
-                    reopenSubtitleFor = null;
-                    reopenSubtitlePath = null;
-                    tentacleSubs.reopened();
+                    // Another play won meanwhile: it keeps the subtitle it had, never this number
+                    if (mCurrentOptions != null) mCurrentOptions.setSubtitleStreamIndex(previousIndex);
+                    clearReopenSubtitle();
                 }
             });
         } else {
-            play(position, index);
+            playReopen(position, index, userPicked);
         }
         return true;
+    }
+
+    // A subtitle turned on by itself isn't the person's pick: the H1 rule against drawing one onto
+    // a remote source's picture still applies to it (buildExoPlayerOptions)
+    private boolean reopenNotPicked = false;
+
+    private void playReopen(long position, int index, boolean userPicked) {
+        reopenNotPicked = !userPicked;
+        try {
+            play(position, index);
+        } finally {
+            reopenNotPicked = false;
+        }
+    }
+
+    private void clearReopenSubtitle() {
+        reopenSubtitleLanguage = null;
+        reopenSubtitleFor = null;
+        reopenSubtitlePath = null;
+        tentacleSubs.reopened();
     }
 
     /**

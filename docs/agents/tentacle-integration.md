@@ -309,7 +309,7 @@ and has no callers: don't wire it to a button for ordinary users.
 |---|---|---|
 | POST | `/Tentacle/Refresh` | admin |
 | GET | `/TentacleDiscover/Activity` | user |
-| POST | `/TentacleDiscover/AddToRadarr` | user |
+| POST | `/TentacleDiscover/AddToRadarr` | user (`better_copy: true`: the details screen's Better copy, server #906) |
 | POST | `/TentacleDiscover/AddToSonarr` | user |
 | POST | `/TentacleDiscover/ArrCheck` | user |
 | POST | `/TentacleDiscover/ArrGrab` | user |

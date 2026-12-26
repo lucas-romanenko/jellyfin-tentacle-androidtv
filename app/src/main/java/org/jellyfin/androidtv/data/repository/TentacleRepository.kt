@@ -676,12 +676,14 @@ class TentacleRepository(
 	 * null leaves the choice to the server's default. The server ignores the older
 	 * `quality_profile_id` since jellyfin-tentacle #231, so a pick sent that way was lost (#61).
 	 */
-	suspend fun addToRadarr(tmdbId: Int, qualityProfileId: Int? = null): AddResult = gatedAdd("radarr", tmdbId, 0) { withContext(Dispatchers.IO) {
+	suspend fun addToRadarr(tmdbId: Int, qualityProfileId: Int? = null, betterCopy: Boolean = false): AddResult = gatedAdd("radarr", tmdbId, 0) { withContext(Dispatchers.IO) {
 		try {
 			val url = buildUrl("/TentacleDiscover/AddToRadarr")
 			val jsonBody = buildString {
 				append("""{"tmdb_ids":[$tmdbId]""")
 				if (qualityProfileId != null) append(""","quality_profile_override":$qualityProfileId""")
+				// "Get a better copy" (server #906): the download then replaces the stream and is kept.
+				if (betterCopy) append(""","better_copy":true""")
 				append("}")
 			}
 			// Don't log the URL — it carries the api_key/access token in query params.
@@ -1694,6 +1696,13 @@ data class DiscoverDetail(
 	/** "Bad copy? Get another one": a downloaded movie, or a show with downloaded episodes. */
 	@SerialName("can_replace")
 	val canReplace: Boolean = false,
+	/** "Get a better copy" (server #906): a film that plays from a provider stream and has no download. */
+	@SerialName("can_better_copy")
+	val canBetterCopy: Boolean = false,
+	/** "ask": this viewer's requests wait for an admin. */
+	@SerialName("request_mode")
+	val requestMode: String = "direct",
+	val approver: String? = null,
 	@SerialName("trailer_url")
 	val trailerUrl: String? = null,
 	val source: String? = null,

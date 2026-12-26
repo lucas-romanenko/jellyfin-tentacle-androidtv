@@ -92,6 +92,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jellyfin.androidtv.R
 import org.jellyfin.androidtv.data.model.DataRefreshService
+import org.jellyfin.androidtv.data.repository.DiscoverDetail
 import org.jellyfin.androidtv.data.repository.DeleteOutcome
 import org.jellyfin.androidtv.data.repository.ItemRepository
 import org.jellyfin.androidtv.data.repository.deleteOutcomeMessage
@@ -629,6 +630,8 @@ class ItemDetailsFragment : Fragment() {
 		var tentacleInSonarr by remember { mutableStateOf(false) }
 		// "Bad copy? Get another one": (media type, tmdb id) when this viewer may replace it.
 		var tentacleReplaceTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
+		// "Get a better copy" (server #906): the film's Discover detail when it is offered.
+		var tentacleBetterCopy by remember { mutableStateOf<DiscoverDetail?>(null) }
 		if (item.type == BaseItemKind.EPISODE && item.seriesId != null
 			&& !(item.path ?: item.mediaSources?.firstOrNull()?.path ?: "").endsWith(".strm", ignoreCase = true)) {
 			LaunchedEffect(item.id) {
@@ -651,6 +654,7 @@ class ItemDetailsFragment : Fragment() {
 					tentacleCanDelete = detail?.canDelete == true
 					tentacleCanReportWrong = detail?.canReportWrong == true
 					if (item.type == BaseItemKind.MOVIE && detail?.canReplace == true) tentacleReplaceTarget = "movie" to tmdbId
+					if (item.type == BaseItemKind.MOVIE && detail?.canBetterCopy == true) tentacleBetterCopy = detail
 					if (item.type == BaseItemKind.SERIES) {
 						tentacleTmdbId = tmdbId
 						val sonarrInfo = tentacleRepository.getSonarrEpisodes(tmdbId)
@@ -1448,6 +1452,16 @@ class ItemDetailsFragment : Fragment() {
 						label = "Bad copy?",
 						icon = ImageVector.vectorResource(R.drawable.ic_refresh),
 						onClick = { confirmReplaceCopy(item, target) },
+					)
+				}
+
+				// A film that plays from the provider's stream: get a download at a
+				// picked quality, which then takes the stream's place and is kept.
+				tentacleBetterCopy?.let { detail ->
+					DetailActionButton(
+						label = "Better copy",
+						icon = ImageVector.vectorResource(R.drawable.ic_get_app),
+						onClick = { showBetterCopy(item, detail) { tentacleBetterCopy = null } },
 					)
 				}
 
@@ -2638,6 +2652,54 @@ class ItemDetailsFragment : Fragment() {
 						if (navigationRepository.canGoBack) navigationRepository.goBack()
 						else navigationRepository.navigate(Destinations.home)
 					}
+				}
+			}
+			.show()
+	}
+
+	/** What Jellyfin knows about the stream without opening it: "1080p · 3.5 Mbps", or null. */
+	private fun streamQuality(item: BaseItemDto): String? {
+		val streams = item.mediaSources?.firstOrNull()?.mediaStreams ?: item.mediaStreams ?: return null
+		val video = streams.firstOrNull { it.type == org.jellyfin.sdk.model.api.MediaStreamType.VIDEO } ?: return null
+		return streamQualityLabel(video.width, video.height, video.bitRate ?: item.mediaSources?.firstOrNull()?.bitrate)
+	}
+
+	private fun showBetterCopy(item: BaseItemDto, detail: DiscoverDetail, onAsked: () -> Unit) {
+		val tmdbId = detail.tmdbId.takeIf { it > 0 } ?: item.providerIds?.get("Tmdb")?.toIntOrNull() ?: return
+		val quality = streamQuality(item)
+		val ask = detail.requestMode == "ask"
+		android.app.AlertDialog.Builder(requireContext())
+			.setTitle("Get a better copy")
+			.setMessage("${item.name.orEmpty()} plays from the provider's stream" +
+				(if (quality != null) " ($quality)." else " (its quality isn't known until someone plays it).") +
+				"\n\nA download is searched for at the quality you pick. The stream keeps playing until it's in; " +
+				"then the download takes its place, with your progress, and is kept." +
+				(if (ask) " Your request waits for ${detail.approver ?: "an admin"} first." else ""))
+			.setNegativeButton(R.string.lbl_cancel, null)
+			.setPositiveButton("Pick the quality") { _, _ ->
+				lifecycleScope.launch {
+					val profiles = tentacleRepository.getRadarrProfiles()
+					val default = profiles.firstOrNull { it.isDefault }
+					val choices = listOf<Int?>(null) + profiles.filter { !it.isDefault }.map { it.id }
+					val names = listOf(if (default != null) "Default \u2014 ${default.name}" else "Default") +
+						profiles.filter { !it.isDefault }.map { it.name }
+					android.app.AlertDialog.Builder(requireContext())
+						.setTitle("Quality")
+						.setItems(names.toTypedArray()) { _, which ->
+							lifecycleScope.launch {
+								val r = tentacleRepository.addToRadarr(tmdbId, choices[which], betterCopy = true)
+								val text = when {
+									r.error != null -> r.error
+									r.pending > 0 -> r.detail ?: "Request sent"
+									r.added > 0 || r.alreadyExists > 0 -> "Looking for a better copy. The stream plays until it's in."
+									else -> r.detail ?: "Radarr didn't take it"
+								}
+								if (r.error == null && (r.pending > 0 || r.added > 0 || r.alreadyExists > 0)) onAsked()
+								Toast.makeText(requireContext(), text, Toast.LENGTH_LONG).show()
+							}
+						}
+						.setNegativeButton(R.string.lbl_cancel, null)
+						.show()
 				}
 			}
 			.show()

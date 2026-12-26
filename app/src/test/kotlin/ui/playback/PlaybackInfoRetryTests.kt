@@ -29,4 +29,8 @@ class PlaybackInfoRetryTests : FunSpec({
 		isServerNotAnswering(InvalidStatusException(401)) shouldBe false
 		isServerNotAnswering(PlaybackException()) shouldBe false
 	}
+
+	test("no error at all (an answer without a stream) is not a server that doesn't answer") {
+		isServerNotAnswering(null) shouldBe false
+	}
 })

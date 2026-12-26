@@ -73,7 +73,7 @@ const val PLAYBACK_INFO_RETRIES = 18
 fun canAskPlaybackInfoAgain(error: Exception, retries: Int): Boolean = retries < PLAYBACK_INFO_RETRIES && isServerNotAnswering(error)
 
 /** No answer from the server itself, as opposed to an answer that refuses this title. */
-fun isServerNotAnswering(error: Exception): Boolean = when (error) {
+fun isServerNotAnswering(error: Exception?): Boolean = when (error) {
 	is org.jellyfin.androidtv.data.compat.PlaybackException -> false
 	is InvalidStatusException -> error.status in 502..504
 	is ApiClientException -> true

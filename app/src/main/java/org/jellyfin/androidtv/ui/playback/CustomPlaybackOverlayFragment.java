@@ -1538,6 +1538,15 @@ public class CustomPlaybackOverlayFragment extends Fragment implements LiveTvGui
     public void setSecondaryTime(long time) {
     }
 
+    /** A recording in progress on its way to where it was asked to play: [writtenMs] of it so far. */
+    public void showCatchingUp(boolean show, long writtenMs) {
+        if (binding == null) return;
+        binding.catchingUp.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (show && getContext() != null) binding.catchingUpText.setText(writtenMs > 0
+                ? getString(R.string.msg_recording_catching_up, TimeUtils.formatMillis(writtenMs))
+                : getString(R.string.lbl_loading_elipses));
+    }
+
     public void setFadingEnabled(boolean value) {
         mFadeEnabled = value;
         if (mFadeEnabled) {

@@ -1023,6 +1023,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
         streamHasPlayed = false;
         growingRecording = GrowingRecordingKt.isGrowingRecordingSource(item.getType(), response.getMediaSource());
         growingFinished = false;
+        showGrowingWait();
         if (growingRecording) {
             Timber.i("Playing a recording still recording from its start, then %d ms", position);
             // Its length is what the player has of it, never a runtime probed from the half-written file
@@ -1440,6 +1441,20 @@ public class PlaybackController implements PlaybackControllerNotifiable {
     }
 
     /**
+     * A recording still recording that is on its way to live or to the resume position plays its
+     * first minutes meanwhile (the server's remux starts at 0:00): not shown and not heard, a line
+     * says how far it got instead.
+     */
+    private void showGrowingWait() {
+        showGrowingWait(GrowingRecordingKt.growingWaits(growingRecording, isGoingLive(), growingSeekPendingMs, mStartPosition));
+    }
+
+    private void showGrowingWait(boolean waiting) {
+        if (hasInitializedVideoManager()) mVideoManager.setMuted(waiting);
+        if (mFragment != null) mFragment.showCatchingUp(waiting, waiting ? getDuration() : 0);
+    }
+
+    /**
      * Stops this stream so that it can be opened again, and gives the position to play from: where
      * it was, or where a recording still recording was still going (GrowingRecording.kt).
      */
@@ -1526,6 +1541,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
     }
 
     private void clearPlaybackSessionOptions() {
+        showGrowingWait(false);
         growingSeekPendingMs = -1;
         if (growingWait != null) mHandler.removeCallbacks(growingWait);
         growingWait = null;
@@ -1588,6 +1604,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
             finishedInitialSeek = true;
             stopSpinner();
         }
+        showGrowingWait();
         if (growingRecording && hasInitializedVideoManager()) {
             // Only within what's written so far; the end plays the latest part, it isn't the end
             pos = GrowingRecordingKt.growingSeekTarget(pos, mVideoManager.getDuration(), mVideoManager.getLiveEdgePosition());
@@ -1851,7 +1868,8 @@ public class PlaybackController implements PlaybackControllerNotifiable {
                 if (growingRecording) catchUp.update(mVideoManager.getDuration(), now);
                 // The person sought themselves meanwhile: theirs wins
                 if (growingRecording && growingSeekPendingMs != position) return;
-                if (growingRecording && !GrowingRecordingKt.growingResumeReady(position, mVideoManager.getDuration(), catchUp.givenUp(now))) {
+                showGrowingWait();
+                if (growingRecording && !GrowingRecordingKt.growingResumeReady(position, mVideoManager.getDuration(), catchUp.givenUp(now) || mVideoManager.isPlaylistComplete())) {
                     // The server's remux of the growing file hasn't reached the position yet
                     mHandler.postDelayed(this, 500);
                 } else if (mVideoManager.getDuration() <= 0) {
@@ -1863,6 +1881,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
                     seek(position);
                 } else {
                     growingSeekPendingMs = -1;
+                    showGrowingWait();
                     finishedInitialSeek = true;
                 }
             }
@@ -1889,7 +1908,8 @@ public class PlaybackController implements PlaybackControllerNotifiable {
                 long now = Instant.now().toEpochMilli();
                 long duration = mVideoManager.getDuration();
                 catchUp.update(duration, now);
-                if (catchUp.getAtLiveEnd() || catchUp.givenUp(now)) {
+                showGrowingWait();
+                if (catchUp.getAtLiveEnd() || catchUp.givenUp(now) || mVideoManager.isPlaylistComplete()) {
                     Timber.i("Growing recording: %d ms written, going live after %d ms (caught up: %b)", duration, now - askedAt, catchUp.getAtLiveEnd());
                     jumpToLive();
                     finishedInitialSeek = true;
@@ -2163,7 +2183,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
                 } else if (mStartPosition > 0) {
                     initialSeek(mStartPosition);
                     mStartPosition = 0;
-                } else if (!growingGoLivePending) {
+                } else if (!growingGoLivePending && growingSeekPendingMs <= 0) {
                     finishedInitialSeek = true;
                     stopSpinner();
                 }

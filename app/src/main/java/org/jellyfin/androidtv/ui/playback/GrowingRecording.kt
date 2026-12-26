@@ -152,6 +152,14 @@ fun growingTargetMs(goingLive: Boolean, seekPendingMs: Long): Long = when {
 }
 
 /**
+ * Whether a growing recording is still on its way to where it was asked to play: live, or a
+ * position ([seekPendingMs], or [startMs] before its first picture). What the player plays
+ * meanwhile, the first minutes, is neither shown nor heard.
+ */
+fun growingWaits(growing: Boolean, goingLive: Boolean, seekPendingMs: Long, startMs: Long): Boolean =
+	growing && (goingLive || seekPendingMs > 0 || startMs > 0)
+
+/**
  * The position (ms) to save for a growing recording when playback stops. Under a minute in is
  * "not started" (0), as Jellyfin's own resume threshold. The end of the stream after the
  * recording finished is reported as a normal stop instead, which marks it watched.

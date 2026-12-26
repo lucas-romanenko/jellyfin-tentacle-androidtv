@@ -372,6 +372,16 @@ public class VideoManager {
         return Math.max(0, duration - 3 * targetMs);
     }
 
+    /** Whether the server finished the stream's playlist: nothing is added to it any more. */
+    public boolean isPlaylistComplete() {
+        Object manifest = isInitialized() ? mExoPlayer.getCurrentManifest() : null;
+        return manifest instanceof HlsManifest && ((HlsManifest) manifest).mediaPlaylist.hasEndTag;
+    }
+
+    public void setMuted(boolean muted) {
+        if (isInitialized()) mExoPlayer.setVolume(muted ? 0f : 1f);
+    }
+
     public long getBufferedPosition() {
         if (!isInitialized())
             return -1;

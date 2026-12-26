@@ -211,3 +211,26 @@ fun favoritePageCount(
 	number: (Int) -> String = { it.toString() },
 	of: (String, String) -> String = { a, b -> "$a of $b" },
 ): String = if (shown == total) number(total) else of(number(shown), number(total))
+
+/** One item of a UserDataChanged: its id, watched mark and play position. */
+data class WatchedMark(val id: String, val played: Boolean, val position: Long)
+
+/**
+ * True when a UserDataChanged changes what "Not watched yet" shows, so the page reads the rows
+ * again; play-position saves don't (they come every few seconds while something plays
+ * elsewhere, and the 2 GB Sony shouldn't reload for them). Films: a shown film's watched mark
+ * flipped. Shows: the show's own mark flipped, or an episode was just watched to the end
+ * (Jellyfin reports the episode, not the show; a finished episode is played at position 0).
+ */
+fun notWatchedChanged(kind: FavoriteRowKind, rowItems: List<BaseItemDto>, marks: List<WatchedMark>): Boolean {
+	if (!offersNotWatched(kind)) return false
+	val shown = rowItems.associateBy({ it.id.toString() }, { it.userData?.played == true })
+	return marks.any { mark ->
+		val played = shown[mark.id]
+		when {
+			played != null -> played != mark.played
+			kind == FavoriteRowKind.SHOWS -> mark.played && mark.position == 0L
+			else -> false
+		}
+	}
+}

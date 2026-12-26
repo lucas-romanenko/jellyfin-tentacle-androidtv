@@ -152,14 +152,13 @@ class FavoritesBrowseFragment : Fragment() {
 								val me = sessionRepository.currentSession.value?.userId
 								if (me != null && data.userId != me) return@collect
 								val changes = data.userDataList.map { it.itemId.toString() to it.isFavorite }
-								// While a page shows "Not watched yet", a title watched elsewhere leaves it. A show's
-								// change comes as its episode and season, not the show: any newly watched item counts
-								// there (play-position saves don't, they'd refresh every few seconds during playback).
+								// While a page shows "Not watched yet", a title watched elsewhere leaves it
 								val page = viewModel.page.value
-								val watchedChange = page?.notWatched == true && (
-									if (page.kind == FavoriteRowKind.SHOWS) data.userDataList.any { it.played }
-									else data.userDataList.any { it.itemId.toString() in viewModel.shownIds }
-									)
+								val watchedChange = page?.notWatched == true && notWatchedChanged(
+									page.kind,
+									viewModel.uiState.value.rows.firstOrNull { it.kind == page.kind }?.items.orEmpty(),
+									data.userDataList.map { WatchedMark(it.itemId.toString(), it.played, it.playbackPositionTicks) },
+								)
 								if (favoritesChanged(viewModel.shownIds, changes) || watchedChange) refreshSoon(FAVORITE_SETTLE_MS)
 							}
 						} catch (e: CancellationException) {
@@ -589,8 +588,9 @@ class FavoritesBrowseFragment : Fragment() {
 			if (index < 0) return@LaunchedEffect
 			val target = shown.getOrNull(index.coerceAtMost(shown.size - 1))?.id?.toString()
 			if (target != null) {
-				viewModel.pageFocusedId = target
-				cardFocus.getOrPut(target) { FocusRequester() }.requestFocusSettled(isFocused = { gridHasFocus })
+				// Settled only once the target itself has focus (a card's onFocused sets pageFocusedId),
+				// not when Compose has put focus on some other card of the grid
+				cardFocus.getOrPut(target) { FocusRequester() }.requestFocusSettled(isFocused = { viewModel.pageFocusedId == target })
 			} else {
 				runCatching { firstChipFocus.requestFocus() }
 			}

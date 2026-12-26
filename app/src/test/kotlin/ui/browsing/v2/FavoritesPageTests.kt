@@ -109,6 +109,19 @@ class FavoritesPageTests : FunSpec({
 		names(favoritePageItems(FavoriteRowKind.CHANNELS, list, FavoriteSort.CHANNEL_NUMBER, false)) shouldContainExactly listOf("Seven", "Nine", "One", "Two", "Ten")
 	}
 
+	test("Not watched yet reloads on a watched mark that flips, not on play-position saves") {
+		val z = zodiac.id.toString()
+		notWatchedChanged(FavoriteRowKind.MOVIES, films, listOf(WatchedMark(z, played = false, position = 600))) shouldBe false
+		notWatchedChanged(FavoriteRowKind.MOVIES, films, listOf(WatchedMark(z, played = true, position = 0))) shouldBe true
+		notWatchedChanged(FavoriteRowKind.MOVIES, films, listOf(WatchedMark(amelie.id.toString(), played = true, position = 900))) shouldBe false
+		notWatchedChanged(FavoriteRowKind.MOVIES, films, listOf(WatchedMark("not-a-favourite", played = true, position = 0))) shouldBe false
+		// Shows: an episode (not in the row) watched to the end counts, a position save doesn't
+		notWatchedChanged(FavoriteRowKind.SHOWS, emptyList(), listOf(WatchedMark("episode", played = true, position = 0))) shouldBe true
+		notWatchedChanged(FavoriteRowKind.SHOWS, emptyList(), listOf(WatchedMark("episode", played = true, position = 1200))) shouldBe false
+		notWatchedChanged(FavoriteRowKind.SHOWS, emptyList(), listOf(WatchedMark("episode", played = false, position = 1200))) shouldBe false
+		notWatchedChanged(FavoriteRowKind.CHANNELS, emptyList(), listOf(WatchedMark("x", played = true, position = 0))) shouldBe false
+	}
+
 	test("Back from the page: focus on the row's See all card while the row is still long") {
 		val long = favoriteRows(List(21) { film("F$it") }, emptyList())
 		favoriteFocusTarget(long, seeAllKey(FavoriteRowKind.MOVIES), FavoriteRowKind.MOVIES, 0) shouldBe seeAllKey(FavoriteRowKind.MOVIES)

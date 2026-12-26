@@ -256,6 +256,9 @@ class GuideLiveUpdates(private val fragment: LiveTvGuideFragment) {
 		}
 		fragment.applyLiveChannels(target, allCount)
 
+		// A new lineup may change which channels can replay (server #867)
+		if (diff.lineupChanged) fragment.loadCatchUpChannels()
+
 		if (diff.lineupChanged && target.isNotEmpty()) {
 			// The dates on offer stop where this view's guide data stops
 			val ids = if (fragment.getGuideView() == GuideView.FAVORITES) target.map { it.id } else null

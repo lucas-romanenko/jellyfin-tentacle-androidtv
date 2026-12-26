@@ -10,6 +10,7 @@ import kotlinx.coroutines.withContext
 import org.jellyfin.androidtv.R
 import org.jellyfin.androidtv.auth.repository.UserRepository
 import org.jellyfin.androidtv.data.model.DataRefreshService
+import org.jellyfin.androidtv.data.repository.CatchUpRepository
 import org.jellyfin.androidtv.data.repository.ItemMutationRepository
 import org.jellyfin.androidtv.ui.GuideChannelHeader
 import org.jellyfin.androidtv.ui.ProgramGridCell
@@ -36,12 +37,21 @@ enum class GuideProgrammeChoice {
 	/** On now: play the channel. */
 	WATCH_NOW,
 
+	/** On now on a channel that can replay, begun over a minute ago: a replay from its start. */
+	START_OVER,
+
+	/** Over, on a channel that can replay, still in what it keeps: a replay from its start. */
+	PLAY_FROM_START,
+
 	/** Not on now (later, or over): play what the channel shows now. */
 	TUNE_TO_CHANNEL,
 	RECORD,
 	CANCEL_RECORDING,
 	RECORD_SERIES,
 	CANCEL_SERIES,
+
+	/** A channel that can replay: the list of what it aired. */
+	REPLAY_EARLIER,
 	DETAILS,
 }
 
@@ -51,6 +61,10 @@ enum class GuideProgrammeChoice {
  * already booked) for people who may manage recordings while it hasn't ended, then Details. No
  * Favorite: a star here read as starring the show, and it starred the channel (Lucas, 24 Oct); a
  * channel is starred on its name in the left column.
+ *
+ * On a channel that can replay ([catchUpDays], server #867): Start from beginning after Watch live
+ * on what's on now (once it has run a minute), Play from the start first on what has ended (while
+ * the channel still keeps it), and Replay earlier programmes before Details.
  */
 fun guideProgrammeChoices(
 	start: LocalDateTime?,
@@ -60,18 +74,35 @@ fun guideProgrammeChoices(
 	timerId: String?,
 	seriesTimerId: String?,
 	isSeries: Boolean,
+	catchUpDays: Int? = null,
 ): List<GuideProgrammeChoice> = buildList {
 	val onNow = start != null && end != null && !start.isAfter(now) && end.isAfter(now)
 	val ended = end != null && !end.isAfter(now)
-	add(if (onNow) GuideProgrammeChoice.WATCH_NOW else GuideProgrammeChoice.TUNE_TO_CHANNEL)
+	val replays = catchUpDays != null && catchUpDays > 0
+	if (onNow) {
+		add(GuideProgrammeChoice.WATCH_NOW)
+		if (replays && java.time.Duration.between(start!!, now).seconds > 60) add(GuideProgrammeChoice.START_OVER)
+	} else {
+		if (replays && ended && end!!.isAfter(now.minusDays(catchUpDays!!.toLong()))) add(GuideProgrammeChoice.PLAY_FROM_START)
+		add(GuideProgrammeChoice.TUNE_TO_CHANNEL)
+	}
 	if (canManage && !ended) {
 		add(if (timerId != null) GuideProgrammeChoice.CANCEL_RECORDING else GuideProgrammeChoice.RECORD)
 		if (isSeries || seriesTimerId != null) {
 			add(if (seriesTimerId != null) GuideProgrammeChoice.CANCEL_SERIES else GuideProgrammeChoice.RECORD_SERIES)
 		}
 	}
+	if (replays) add(GuideProgrammeChoice.REPLAY_EARLIER)
 	add(GuideProgrammeChoice.DETAILS)
 }
+
+/**
+ * Whether OK on a programme that has begun asks first instead of tuning at once: when there is a
+ * replay to offer (Start from beginning on what's on now, Play from the start on what has ended).
+ * Elsewhere OK tunes the channel straight away, as before.
+ */
+fun guideOkAsks(choices: List<GuideProgrammeChoice>): Boolean =
+	GuideProgrammeChoice.START_OVER in choices || GuideProgrammeChoice.PLAY_FROM_START in choices
 
 /**
  * Whether a programme can have Record every episode. Jellyfin marks series only when the guide
@@ -95,19 +126,22 @@ fun LiveTvGuideFragment.showProgramMenu() {
 	val navigationRepository by inject<NavigationRepository>()
 	val context = requireContext()
 
-	val choices = guideProgrammeChoices(
-		start = program.startDate,
-		end = program.endDate,
-		now = LocalDateTime.now(),
-		canManage = Utils.canManageRecordings(userRepository.currentUser.value),
-		timerId = program.timerId,
-		seriesTimerId = program.seriesTimerId,
-		isSeries = guideProgrammeHasEpisodes(program.isSeries, program.isMovie),
-	)
+	val choices = guideChoicesFor(program, Utils.canManageRecordings(userRepository.currentUser.value))
+	val replays = GuideProgrammeChoice.REPLAY_EARLIER in choices
 	val actions = choices.map { choice ->
 		when (choice) {
-			GuideProgrammeChoice.WATCH_NOW -> TvMenuAction(context.getString(R.string.lbl_watch_now)) {
+			// "Watch live" next to the replays, so the two read as a pair
+			GuideProgrammeChoice.WATCH_NOW -> TvMenuAction(context.getString(if (replays) R.string.replay_watch_live else R.string.lbl_watch_now)) {
 				playbackHelper.retrieveAndPlay(channelId, false, context)
+			}
+			GuideProgrammeChoice.START_OVER -> TvMenuAction(context.getString(R.string.replay_start_over)) {
+				openReplay(program)
+			}
+			GuideProgrammeChoice.PLAY_FROM_START -> TvMenuAction(context.getString(R.string.replay_play_from_start)) {
+				openReplay(program)
+			}
+			GuideProgrammeChoice.REPLAY_EARLIER -> TvMenuAction(context.getString(R.string.replay_earlier)) {
+				showReplayList(channelId, channelNameOf(channelId))
 			}
 			GuideProgrammeChoice.TUNE_TO_CHANNEL -> TvMenuAction(context.getString(R.string.lbl_tune_to_channel)) {
 				playbackHelper.retrieveAndPlay(channelId, false, context)
@@ -131,6 +165,22 @@ fun LiveTvGuideFragment.showProgramMenu() {
 		}
 	}
 	TvMenus.show(requireActivity(), guideMenuTitle(program), actions)
+}
+
+/** [guideProgrammeChoices] for a guide programme as it is now. */
+fun LiveTvGuideFragment.guideChoicesFor(program: BaseItemDto, canManage: Boolean): List<GuideProgrammeChoice> {
+	val catchUp by inject<CatchUpRepository>()
+	return guideProgrammeChoices(
+		start = program.startDate,
+		end = program.endDate,
+		now = LocalDateTime.now(),
+		canManage = canManage,
+		timerId = program.timerId,
+		seriesTimerId = program.seriesTimerId,
+		isSeries = guideProgrammeHasEpisodes(program.isSeries, program.isMovie),
+		// A "No program data" filler (a folder) has nothing to replay
+		catchUpDays = if (program.type == org.jellyfin.sdk.model.api.BaseItemKind.FOLDER) null else catchUp.daysFor(program.channelId),
+	)
 }
 
 /** "Hockey Night · 7:00 PM": the programme and when, so the menu says what it is about. */

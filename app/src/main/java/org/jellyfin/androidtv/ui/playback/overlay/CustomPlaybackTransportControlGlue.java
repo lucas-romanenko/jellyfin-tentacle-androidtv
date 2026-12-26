@@ -40,6 +40,7 @@ import org.jellyfin.androidtv.ui.playback.overlay.action.PlayPauseAction;
 import org.jellyfin.androidtv.ui.playback.overlay.action.PlaybackSpeedAction;
 import org.jellyfin.androidtv.ui.playback.overlay.action.PreviousLiveTvChannelAction;
 import org.jellyfin.androidtv.ui.playback.overlay.action.RecordAction;
+import org.jellyfin.androidtv.ui.playback.overlay.action.StartOverAction;
 import org.jellyfin.androidtv.ui.playback.overlay.action.RewindAction;
 import org.jellyfin.androidtv.ui.playback.overlay.action.SelectAudioAction;
 import org.jellyfin.androidtv.ui.playback.overlay.action.SelectQualityAction;
@@ -77,6 +78,7 @@ public class CustomPlaybackTransportControlGlue extends PlaybackTransportControl
     private GuideAction guideAction;
     private JumpToLiveAction jumpToLiveAction;
     private RecordAction recordAction;
+    private StartOverAction startOverAction;
 
     private final PlaybackController playbackController;
     private ArrayObjectAdapter primaryActionsAdapter;
@@ -228,6 +230,8 @@ public class CustomPlaybackTransportControlGlue extends PlaybackTransportControl
         guideAction.setLabels(new String[]{context.getString(R.string.lbl_live_tv_guide)});
         jumpToLiveAction = new JumpToLiveAction(context, this);
         jumpToLiveAction.setLabels(new String[]{context.getString(R.string.lbl_jump_to_live)});
+        startOverAction = new StartOverAction(context, this);
+        startOverAction.setLabels(new String[]{context.getString(R.string.replay_start_over)});
         recordAction = new RecordAction(context, this);
         recordAction.setLabels(new String[]{
                 context.getString(R.string.lbl_record),
@@ -279,6 +283,8 @@ public class CustomPlaybackTransportControlGlue extends PlaybackTransportControl
         }
 
         if (playerAdapter.isLiveTv()) {
+            // The programme from its start, on a channel that can replay (server #867)
+            if (playerAdapter.canStartOver()) primaryActionsAdapter.add(startOverAction);
             primaryActionsAdapter.add(channelBarChannelAction);
             primaryActionsAdapter.add(guideAction);
         }

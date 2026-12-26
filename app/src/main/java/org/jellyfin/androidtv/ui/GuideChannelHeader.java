@@ -12,6 +12,7 @@ import android.widget.TextView;
 import androidx.core.content.ContextCompat;
 
 import org.jellyfin.androidtv.R;
+import org.jellyfin.androidtv.data.repository.CatchUpRepository;
 import org.jellyfin.androidtv.ui.livetv.LiveTvGuide;
 import org.jellyfin.androidtv.ui.livetv.LiveTvGuideFragment;
 import org.jellyfin.androidtv.util.ImageHelper;
@@ -52,8 +53,8 @@ public class GuideChannelHeader extends RelativeLayout {
         this.setFocusable(true);
         setBackground(ContextCompat.getDrawable(mContext, R.drawable.guide_channel_bg));
         ((TextView) findViewById(R.id.channelName)).setText(channel.getName());
-        ((TextView) findViewById(R.id.channelNumber)).setText(channel.getNumber());
         mChannelImage = findViewById(R.id.channelImage);
+        refreshCatchUp();
         mFavImage = findViewById(R.id.favImage);
 
         if (mChannel.getUserData() != null && mChannel.getUserData().isFavorite())
@@ -93,9 +94,40 @@ public class GuideChannelHeader extends RelativeLayout {
         boolean newImage = !java.util.Objects.equals(primaryTag(mChannel), primaryTag(channel));
         mChannel = channel;
         ((TextView) findViewById(R.id.channelName)).setText(channel.getName());
-        ((TextView) findViewById(R.id.channelNumber)).setText(channel.getNumber());
+        refreshCatchUp();
         refreshFavorite();
         if (newImage) loadImage();
+    }
+
+    /**
+     * The number, with a small replay mark after it when the channel can replay what it aired
+     * (server #867). A map lookup: the channels came in one request with the guide.
+     */
+    public void refreshCatchUp() {
+        TextView number = findViewById(R.id.channelNumber);
+        Integer days = KoinJavaComponent.<CatchUpRepository>get(CatchUpRepository.class).daysFor(mChannel.getId());
+        String text = mChannel.getNumber() == null ? "" : mChannel.getNumber();
+        if (days == null) {
+            number.setText(text);
+            number.setContentDescription(null);
+            return;
+        }
+        android.graphics.drawable.Drawable mark = ContextCompat.getDrawable(mContext, R.drawable.ic_replay);
+        if (mark == null) {
+            number.setText(text);
+            return;
+        }
+        mark = mark.mutate();
+        mark.setAlpha(190);
+        int size = Math.round(number.getTextSize());
+        mark.setBounds(0, 0, size, size);
+        android.text.SpannableStringBuilder label = new android.text.SpannableStringBuilder(text);
+        if (label.length() > 0) label.append("  ");
+        int at = label.length();
+        label.append("\u00a0");
+        label.setSpan(new android.text.style.ImageSpan(mark, android.text.style.DynamicDrawableSpan.ALIGN_BOTTOM), at, at + 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        number.setText(label);
+        number.setContentDescription(text + ", " + getResources().getQuantityString(R.plurals.replay_mark_description, days, days));
     }
 
     private static String primaryTag(BaseItemDto channel) {

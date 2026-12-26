@@ -112,6 +112,12 @@ public class LeanbackOverlayFragment extends PlaybackSupportFragment {
         playerGlue.setSeekProvider(playerAdapter.canSeek() ? new CustomSeekProvider(playerAdapter, imageLoader.getValue(), api.getValue(), requireContext(), enableTrickPlay, skipForwardLength) : null);
         recordingStateChanged();
         playerAdapter.updateDuration();
+        // Opened without the guide: ask which channels can replay, then lay the buttons out again
+        if (playerAdapter.isLiveTv()) {
+            ReplayStartOver.whenKnown(this, () -> {
+                if (isAdded() && playerAdapter != null && playerAdapter.isLiveTv()) playerGlue.invalidatePlaybackControls();
+            });
+        }
     }
 
     public void recordingStateChanged() {

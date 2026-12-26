@@ -211,6 +211,28 @@ The code wins where they differ.
   fails or is released (Back, Home, full screen). The guide header's live
   preview takes no lock on purpose: it's a muted box while browsing, and the
   screensaver coming on (the app stops) is what closes its connection.
+- **Replays** (Live TV catch-up, server #867; `data/repository/CatchUpRepository.kt`, pure
+  logic in `ui/livetv/catchup/CatchUpModel.kt`, `CatchUpModelTests`, menu choices in
+  `GuideMenusTests`): `GET /TentacleDiscover/CatchUp/Channels` once per guide load (and on a
+  lineup change, and once in the live player when the guide never asked) fills a map of
+  channel id (no dashes) → days; `GuideChannelHeader.refreshCatchUp` puts an ↺ after the number
+  from it (a map lookup per row, nothing per programme; a 404 = an older plugin = no marks).
+  Guide (`ui/livetv/GuideCatchUp.kt`): OK on a programme that began asks only when there is a
+  replay to offer (`guideOkAsks`): Start from beginning on what's on now once it ran a minute,
+  Play from the start on what ended while its end is within the channel's days; elsewhere OK
+  tunes at once as before. A long press on a replaying channel's name: Replay earlier
+  programmes (`ui/livetv/catchup/ReplayList.kt`, `GET …/CatchUp/Programmes?itemId=`, grouped by
+  local day) and the star. The player (`ui/livetv/catchup/ReplayPlayerFragment.kt`,
+  `Destinations.replayPlayer`) posts `POST /TentacleDiscover/CatchUp` itself (once more after
+  3 s on a 503: the live channel's connection may still be closing) and plays
+  `GET …/CatchUp/{id}/Stream?at=` with its own ExoPlayer, like multi-view. The place shown is
+  the read's start (the asked minute, floored and clamped like the server:
+  `CatchUpModel.openedAt`) plus the player's position; a seek or a resume after a minute paused
+  is a new read at the new minute. Errors show the server's `detail` (Media3's
+  `InvalidResponseCodeException.responseBody`). The live player's Start from beginning
+  (`ui/playback/overlay/ReplayStartOver.kt`, `StartOverAction`) replaces the live player
+  (`CustomPlaybackOverlayFragment.startOver`, `navigating` set first so its `onStop` doesn't
+  also go back); Watch live from a replay replaces the replay the same way.
 - **Favorites** (`ui/browsing/v2/FavoritesBrowseFragment.kt`, the navbar's
   heart; plain Jellyfin, no plugin call): Lucas wants only three rows, no
   header ("row for favorite movies, row for favorite shows and row for
@@ -330,6 +352,10 @@ and has no callers: don't wire it to a button for ordinary users.
 | PUT, DELETE | `/TentacleDiscover/MultiView/{id}` | user |
 | POST | `/TentacleDiscover/MultiView/{id}/Keepalive` | user |
 | GET | `/TentacleDiscover/MultiView/{id}/Stream` | none (the session id) |
+| GET | `/TentacleDiscover/CatchUp/Channels` | user |
+| GET | `/TentacleDiscover/CatchUp/Programmes` | user |
+| POST | `/TentacleDiscover/CatchUp` | user |
+| GET | `/TentacleDiscover/CatchUp/{id}/Stream` | none (the replay id) |
 | GET | `/TentacleDiscover/Genres` | user |
 | GET | `/TentacleDiscover/Items` | user |
 | DELETE | `/TentacleDiscover/LibraryItem/{mediaType}/{tmdbId}` | user |

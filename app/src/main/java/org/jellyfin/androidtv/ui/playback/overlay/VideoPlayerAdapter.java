@@ -164,6 +164,10 @@ public class VideoPlayerAdapter extends PlayerAdapter {
                 && Utils.canManageRecordings(KoinJavaComponent.<UserRepository>get(UserRepository.class).getCurrentUser().getValue());
     }
 
+    boolean canStartOver() {
+        return ReplayStartOver.canStartOver(getCurrentlyPlayingItem());
+    }
+
     public void toggleRecording() {
         org.jellyfin.sdk.model.api.BaseItemDto currentlyPlayingItem = getCurrentlyPlayingItem();
         getMasterOverlayFragment().toggleRecording(currentlyPlayingItem);

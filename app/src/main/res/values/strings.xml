@@ -1182,4 +1182,31 @@
     <string name="tentacle_subs_still_opening">Still opening the subtitles… try again in a moment.</string>
     <string name="tentacle_subs_not_opened">The subtitles couldn\'t be opened. Try again in a minute.</string>
     <string name="tentacle_subs_failed">Tentacle couldn\'t get subtitles right now. Try again in a minute.</string>
+    <!-- Replays of what a channel aired (server #867). Never "catch-up", "archive" or "timeshift" on screen. -->
+    <string name="replay_start_over">Start from beginning</string>
+    <string name="replay_play_from_start">Play from the start</string>
+    <string name="replay_earlier">Replay earlier programmes</string>
+    <string name="replay_watch_live">Watch live</string>
+    <string name="replay_pause">Pause</string>
+    <string name="replay_play">Play</string>
+    <string name="replay_nothing_yet">Nothing to replay yet</string>
+    <string name="replay_loading">Loading…</string>
+    <string name="replay_list_failed">Couldn\'t get the programmes. Try again in a minute.</string>
+    <string name="replay_today">Today</string>
+    <string name="replay_yesterday">Yesterday</string>
+    <string name="replay_on_now">On now</string>
+    <string name="replay_from_time">Can play from %1$s</string>
+    <string name="replay_opening">Opening…</string>
+    <string name="replay_ended">The replay ended</string>
+    <string name="replay_finished">That\'s the end of the programme</string>
+    <string name="replay_caught_up">You\'ve caught up. Press OK to watch live.</string>
+    <string name="replay_failed">The replay couldn\'t start. Try again in a minute.</string>
+    <string name="replay_unreachable">Can\'t reach the server right now.</string>
+    <string name="replay_live_edge">Live</string>
+    <string name="replay_hint">OK for more</string>
+    <string name="replay_just_started">It has only just started</string>
+    <plurals name="replay_mark_description">
+        <item quantity="one">Can replay up to %1$d day</item>
+        <item quantity="other">Can replay up to %1$d days</item>
+    </plurals>
 </resources>

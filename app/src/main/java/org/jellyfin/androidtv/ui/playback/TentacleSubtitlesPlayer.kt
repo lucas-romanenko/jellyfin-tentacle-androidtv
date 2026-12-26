@@ -55,6 +55,9 @@ class TentacleSubtitleWatch {
 	fun reopened() {
 		reopeningLanguage = null
 	}
+
+	/** Bumped by the person's own pick: a reopen waiting for play (or a fetch's answer) then stands down. */
+	var choice = 0
 	var job: Job? = null
 
 	fun reset(id: UUID?) {
@@ -98,14 +101,14 @@ private fun PlaybackController.videoTitle(item: BaseItemDto?): Boolean =
 
 /**
  * Whether the CC button shows for Tentacle's sake: on a Tentacle title, even with no tracks yet.
- * Tentacle known on this server, or its subtitle choice already read for this title (the app
- * opened straight onto it, before Home asked the plugin).
+ * Shown once Tentacle's subtitle choice was read for the title, so its menu always has Tentacle's
+ * entries (also when the app opened straight onto the title, before Home asked the plugin).
  */
 fun PlaybackController.offersTentacleSubtitles(): Boolean {
 	val item = currentlyPlayingItem
 	if (!videoTitle(item)) return false
-	if (tentacleSubs.itemId == item?.id && tentacleSubs.prefs != null) return true
-	return runCatching { tentacle().isKnownAvailable }.getOrDefault(false)
+	// Once Tentacle's choice was read for this title (the button is laid out again then)
+	return tentacleSubs.itemId == item?.id && tentacleSubs.prefs != null && tentacleSubs.status?.unsupported != true
 }
 
 /** The source's own tracks plus the ones Tentacle added since it opened. */
@@ -149,6 +152,7 @@ fun PlaybackController.tentacleExtraLabel(extra: SubtitleExtra): String {
 
 /** A track of the open source (or None, -1) picked in the CC menu. */
 fun PlaybackController.pickSubtitle(index: Int) {
+	tentacleSubs.choice++
 	tentacleSubs.turnedOff = index == -1
 	setSubtitleIndex(index)
 }
@@ -156,9 +160,10 @@ fun PlaybackController.pickSubtitle(index: Int) {
 /** A subtitle Tentacle added since the title opened, picked in the CC menu: reopen with it. */
 fun PlaybackController.pickArrived(track: SubTrack) {
 	val watch = tentacleSubs
+	watch.choice++  // their pick wins over a reopen waiting for play
 	watch.turnedOff = false
 	val language = track.language ?: return
-	if (watch.reopening) return
+	if (watch.reopening) return toast(fragment?.context?.getString(R.string.tentacle_subs_still_opening) ?: return)
 	if (reopenWithSubtitle(track.index, language, track.path)) {
 		watch.reopeningLanguage = language
 		watch.reopeningAt = android.os.SystemClock.elapsedRealtime()
@@ -171,9 +176,13 @@ fun PlaybackController.pickTentacleExtra(extra: SubtitleExtra) {
 	val name = tentacleSubs.prefs?.name(extra.language) ?: extra.language
 	when (extra) {
 		is SubtitleExtra.Getting -> {
-			tentacleSubs.asked += extra.language
-			tentacleSubs.turnedOff = false
+			val watch = tentacleSubs
+			watch.asked += extra.language
+			watch.turnedOff = false
 			toast(context.getString(R.string.tentacle_subs_turn_on_when_ready, name))
+			val id = currentlyPlayingItem?.id
+			val prefs = watch.prefs
+			if (id != null && prefs != null && watch.job?.isActive != true) watch.job = fragment?.lifecycleScope?.launch { follow(id, prefs) }
 		}
 		is SubtitleExtra.Get -> fetchTentacleSubtitle(extra.language, another = false)
 		is SubtitleExtra.Another -> fetchTentacleSubtitle(extra.language, another = true)
@@ -189,6 +198,7 @@ private fun PlaybackController.fetchTentacleSubtitle(language: String, another: 
 	watch.fetching = true
 	toast(context.getString(if (another) R.string.tentacle_subs_looking_another else R.string.tentacle_subs_looking, name))
 	val showingIndex = subtitleStreamIndex
+	val choice = watch.choice
 	val showingPath = currentMediaSource?.mediaStreams?.firstOrNull { it.type == MediaStreamType.SUBTITLE && it.index == showingIndex }?.path
 	fragment.lifecycleScope.launch {
 		val result = tentacle().getAnotherSubtitle(id, language)
@@ -217,7 +227,7 @@ private fun PlaybackController.fetchTentacleSubtitle(language: String, another: 
 				val loaded = subTracks(currentMediaSource).firstOrNull { !it.forced && sameLanguage(it.language, language) }
 				if (!another && loaded != null) {
 					// Already open (the status reads found it first): just show it
-					setSubtitleIndex(loaded.index)
+					if (watch.choice == choice) setSubtitleIndex(loaded.index)
 				} else if (!another && watch.reopening && sameLanguage(watch.reopeningLanguage, language)) {
 					// The status reads found it first and are reopening with it
 				} else if (watch.reopening) {
@@ -227,7 +237,8 @@ private fun PlaybackController.fetchTentacleSubtitle(language: String, another: 
 					if (!another) watch.arrived = withArrived(watch.arrived, track)
 					// Another may have replaced the file showing in place: reopen to load it
 					Timber.i("Tentacle subtitles: %s in (track %d here, was showing %d), reopening", language, track.index, showingIndex)
-					reopenWhenPlaying(id, track) { true }
+					// Not over a pick the person made meanwhile (None, another track)
+					if (watch.choice == choice) reopenWhenPlaying(id, track, replace = another) { true }
 				}
 			}
 			SubtitleFetchResult.NONE_FOUND -> toast(
@@ -249,19 +260,20 @@ private fun PlaybackController.fetchTentacleSubtitle(language: String, another: 
 
 /**
  * Reopen with [track] (by its language; the index is a hint) once the title plays: never starts a title the person paused
- * (they may have left the room). [still]: whether it is still wanted after the wait.
+ * (they may have left the room), nor while it is still starting. [replace]: reopen even when that
+ * language is showing (Get another replaced its file). [still]: whether it is still wanted after the wait.
  */
-private suspend fun PlaybackController.reopenWhenPlaying(id: UUID, track: SubTrack, still: () -> Boolean) {
+private suspend fun PlaybackController.reopenWhenPlaying(id: UUID, track: SubTrack, replace: Boolean = false, still: () -> Boolean) {
 	val language = track.language ?: return
 	val watch = tentacleSubs
+	val choice = watch.choice
+	// Only once it really plays: not paused, and not while it is still starting or retrying
+	while (!isPlaying && currentlyPlayingItem?.id == id && watch.choice == choice) delay(1_000)
+	if (currentlyPlayingItem?.id != id || watch.itemId != id || watch.choice != choice || !still()) return
 	if (watch.reopening) return
+	// Another reopen already put it on (only Get another reopens a language that is showing)
+	if (!replace && subTracks(currentMediaSource).any { it.index == subtitleStreamIndex && sameLanguage(it.language, language) }) return
 	watch.reopeningLanguage = language
-	watch.reopeningAt = android.os.SystemClock.elapsedRealtime()
-	while (isPaused && currentlyPlayingItem?.id == id) {
-		delay(1_000)
-		watch.reopeningAt = android.os.SystemClock.elapsedRealtime()
-	}
-	if (currentlyPlayingItem?.id != id || watch.itemId != id || !still()) return watch.reopened()
 	watch.reopeningAt = android.os.SystemClock.elapsedRealtime()
 	if (!reopenWithSubtitle(track.index, language, track.path)) watch.reopened()
 	// otherwise cleared when the reopened stream starts (onTentacleSubtitlesStart), or after 30 s

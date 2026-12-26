@@ -1399,6 +1399,8 @@ public class PlaybackController implements PlaybackControllerNotifiable {
                 else {
                     reopenSubtitleLanguage = null;
                     reopenSubtitleFor = null;
+                    reopenSubtitlePath = null;
+                    tentacleSubs.reopened();
                 }
             });
         } else {

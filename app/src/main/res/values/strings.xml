@@ -1167,6 +1167,7 @@
     <string name="tentacle_subs_in_reopen">%1$s subtitles are in. Start the title again to see them.</string>
     <string name="tentacle_subs_none">No %1$s subtitles were found for this title.</string>
     <string name="tentacle_subs_none_other">No other %1$s subtitles were found for this title.</string>
+    <string name="tentacle_subs_still_opening">Still opening the subtitles… try again in a moment.</string>
     <string name="tentacle_subs_not_opened">The subtitles couldn\'t be opened. Try again in a minute.</string>
     <string name="tentacle_subs_failed">Tentacle couldn\'t get subtitles right now. Try again in a minute.</string>
 </resources>

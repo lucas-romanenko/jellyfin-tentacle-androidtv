@@ -1494,14 +1494,17 @@ class TentacleRepository(
 				}
 
 				override fun onResponse(call: Call, response: Response) {
-					val result = response.use {
-						when {
-							it.isSuccessful -> SubtitleFetchResult.FOUND
-							// Tentacle's "none found" carries a detail; Jellyfin's unknown-route 404 doesn't
-							it.code == 404 && isTentacleAnswer(it.body?.string()) -> SubtitleFetchResult.NONE_FOUND
-							else -> SubtitleFetchResult.FAILED
+					// Never leave the caller waiting: a body that can't be read is a failure
+					val result = runCatching {
+						response.use {
+							when {
+								it.isSuccessful -> SubtitleFetchResult.FOUND
+								// Tentacle's "none found" carries a detail; Jellyfin's unknown-route 404 doesn't
+								it.code == 404 && isTentacleAnswer(it.body?.string()) -> SubtitleFetchResult.NONE_FOUND
+								else -> SubtitleFetchResult.FAILED
+							}
 						}
-					}
+					}.getOrDefault(SubtitleFetchResult.FAILED)
 					if (cont.isActive) cont.resumeWith(Result.success(result))
 				}
 			})

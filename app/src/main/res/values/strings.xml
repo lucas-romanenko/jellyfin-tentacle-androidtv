@@ -1122,6 +1122,7 @@
     <!-- A long Favorites row as a page (#1123), the words of Tentacle web's Favorites -->
     <string name="lbl_favorites_see_all">See all</string>
     <string name="lbl_favorites_not_watched_yet">Not watched yet</string>
+    <string name="msg_favorites_count_of">%1$s of %2$s</string>
     <string name="lbl_favorites_sort_channel_number">Channel number</string>
     <string name="lbl_favorites_sort_a_to_z">A to Z</string>
     <string name="lbl_favorites_sort_newest">Newest first</string>

@@ -89,6 +89,7 @@ class FavoritesPageTests : FunSpec({
 		names(shown) shouldContainExactly listOf("Barbie", "Untitled", "Zodiac")
 		favoritePageCount(shown.size, films.size) shouldBe "3 of 4"
 		favoritePageCount(4, 4) shouldBe "4"
+		favoritePageCount(40, 1120, { "#$it" }) { a, b -> "$a de $b" } shouldBe "#40 de #1120"
 	}
 
 	test("channels: by number (5.1 after 5), without one last; A to Z") {

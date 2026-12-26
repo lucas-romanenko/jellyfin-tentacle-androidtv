@@ -103,6 +103,8 @@ class FavoritesBrowseViewModel(
 		val page = _page.value ?: return
 		pageGridState = LazyGridState()
 		_page.value = page.copy(notWatched = !page.notWatched)
+		// Turning it on reads the watched marks again: one made elsewhere a moment ago counts at once
+		if (!page.notWatched) refresh()
 	}
 
 	fun setSeeAllFocused(kind: FavoriteRowKind) {
@@ -169,7 +171,8 @@ class FavoritesBrowseViewModel(
 				filters = setOf(ItemFilter.IS_FAVORITE),
 				includeItemTypes = setOf(BaseItemKind.MOVIE, BaseItemKind.SERIES),
 				recursive = true,
-				fields = ItemRepository.browseFields + ItemFields.TAGS,
+				// SortName: the page's A to Z files "The Batman" under B, as the row and the library do
+				fields = ItemRepository.browseFields + ItemFields.TAGS + ItemFields.SORT_NAME,
 				imageTypeLimit = 1,
 			).content.items
 		}

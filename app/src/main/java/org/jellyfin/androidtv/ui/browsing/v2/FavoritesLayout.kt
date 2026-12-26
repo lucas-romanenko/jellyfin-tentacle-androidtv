@@ -204,5 +204,10 @@ fun favoritePageItems(
 	}
 }
 
-/** The page's count: "112", or "40 of 112" while "Not watched yet" leaves some out. */
-fun favoritePageCount(shown: Int, total: Int): String = if (shown == total) "$total" else "$shown of $total"
+/** The page's count: "112", or "40 of 112" while "Not watched yet" leaves some out ([of] is the translated pattern). */
+fun favoritePageCount(
+	shown: Int,
+	total: Int,
+	number: (Int) -> String = { it.toString() },
+	of: (String, String) -> String = { a, b -> "$a of $b" },
+): String = if (shown == total) number(total) else of(number(shown), number(total))

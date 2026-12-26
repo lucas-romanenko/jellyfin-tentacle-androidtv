@@ -153,11 +153,12 @@ class FavoritesBrowseFragment : Fragment() {
 								if (me != null && data.userId != me) return@collect
 								val changes = data.userDataList.map { it.itemId.toString() to it.isFavorite }
 								// While a page shows "Not watched yet", a title watched elsewhere leaves it. A show's
-								// change comes as its episode and season, not the show: any change counts there.
+								// change comes as its episode and season, not the show: any newly watched item counts
+								// there (play-position saves don't, they'd refresh every few seconds during playback).
 								val page = viewModel.page.value
 								val watchedChange = page?.notWatched == true && (
-									page.kind == FavoriteRowKind.SHOWS ||
-										data.userDataList.any { it.itemId.toString() in viewModel.shownIds }
+									if (page.kind == FavoriteRowKind.SHOWS) data.userDataList.any { it.played }
+									else data.userDataList.any { it.itemId.toString() in viewModel.shownIds }
 									)
 								if (favoritesChanged(viewModel.shownIds, changes) || watchedChange) refreshSoon(FAVORITE_SETTLE_MS)
 							}
@@ -497,7 +498,7 @@ class FavoritesBrowseFragment : Fragment() {
 			) {
 				Text(text = stringResource(rowTitle(page.kind)), fontSize = 23.sp, fontWeight = FontWeight.Bold, color = Color.White)
 				Spacer(modifier = Modifier.width(10.dp))
-				Text(text = favoritePageCount(shown.size, all.size), fontSize = 16.sp, color = GuideTextMuted)
+				Text(text = favoritePageCount(shown.size, all.size, { n -> NumberFormat.getIntegerInstance().format(n.toLong()) }) { a, b -> getString(R.string.msg_favorites_count_of, a, b) }, fontSize = 16.sp, color = GuideTextMuted)
 				Spacer(modifier = Modifier.weight(1f))
 				HomeButton(onClick = { navigationRepository.navigate(Destinations.home) })
 				Spacer(modifier = Modifier.width(12.dp))

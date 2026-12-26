@@ -58,8 +58,8 @@ data class TvMenuAction(
  * The app's one menu (a long press of OK or the Menu key on a card, a guide programme or channel, a
  * recording; and the confirmations): small, dark and rounded like the guide's header, the focused
  * choice purple, on the right of the screen so the row it belongs to stays in view. [message] is a
- * line of text under the title (a confirmation's question), [detail] a grey one under that. Picking a
- * choice closes the menu first.
+ * line of text under the title (a confirmation's question), [detail] a grey one under that. [startOn]
+ * is the choice focused when it opens. Picking a choice closes the menu first.
  *
  * OK opens it while still held: [OkKeyGate] drops that press's repeats and release, so nothing in
  * the menu runs until OK is pressed again.
@@ -71,6 +71,7 @@ fun TvMenu(
 	onDismiss: () -> Unit,
 	message: String? = null,
 	detail: String? = null,
+	startOn: Int = 0,
 ) {
 	val firstFocus = remember { FocusRequester() }
 	val gate = remember { OkKeyGate() }
@@ -82,6 +83,8 @@ fun TvMenu(
 		// No dimming: the row it belongs to stays as it was
 		val window = (LocalView.current.parent as? DialogWindowProvider)?.window
 		SideEffect { window?.setDimAmount(0f) }
+		// In the dialog's own content: from outside it runs before the rows are there, and the first one gets the focus
+		LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
 		Box(
 			modifier = Modifier
 				.fillMaxSize()
@@ -138,15 +141,11 @@ fun TvMenu(
 							onDismiss()
 							action.onClick()
 						},
-						modifier = if (index == 0) Modifier.focusRequester(firstFocus) else Modifier,
+						modifier = if (index == startOn) Modifier.focusRequester(firstFocus) else Modifier,
 					)
 				}
 			}
 		}
-	}
-
-	LaunchedEffect(Unit) {
-		runCatching { firstFocus.requestFocus() }
 	}
 }
 
@@ -204,6 +203,7 @@ object TvMenus {
 		message: String? = null,
 		detail: String? = null,
 		onDismiss: (() -> Unit)? = null,
+		startOn: Int = 0,
 	) {
 		val content = activity.findViewById<ViewGroup>(android.R.id.content) ?: return
 		val host = ComposeView(activity).apply {
@@ -221,6 +221,7 @@ object TvMenus {
 					message = message,
 					detail = detail,
 					actions = actions,
+					startOn = startOn,
 					onDismiss = {
 						open = false
 						// Off the content after this frame: removing the view while its composition
@@ -234,7 +235,11 @@ object TvMenus {
 		content.addView(host, ViewGroup.LayoutParams(0, 0))
 	}
 
-	/** A yes/no question ([message], [detail] under it) in the menu's style: [confirmLabel] first, then [cancelLabel]. */
+	/**
+	 * A yes/no question ([message], [detail] under it) in the menu's style: [confirmLabel] first, then
+	 * [cancelLabel]. [danger]: what can't be undone (a recording deleted or cancelled) starts on
+	 * [cancelLabel], so OK pressed twice on the menu line that asks doesn't answer it.
+	 */
 	@JvmStatic
 	@JvmOverloads
 	fun confirm(
@@ -243,12 +248,14 @@ object TvMenus {
 		confirmLabel: String,
 		cancelLabel: String,
 		detail: String? = null,
+		danger: Boolean = false,
 		onConfirm: () -> Unit,
 	) = show(
 		activity = activity,
 		title = null,
 		message = message,
 		detail = detail,
+		startOn = if (danger) 1 else 0,
 		actions = listOf(
 			TvMenuAction(confirmLabel, onClick = onConfirm),
 			TvMenuAction(cancelLabel, onClick = {}),

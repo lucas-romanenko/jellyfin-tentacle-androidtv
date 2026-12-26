@@ -578,16 +578,6 @@ class FavoritesBrowseFragment : Fragment() {
 			if (target != null) cardFocus.getOrPut(target) { FocusRequester() }.requestFocusSettled(isFocused = { gridHasFocus })
 			else runCatching { firstChipFocus.requestFocus() }
 		}
-
-		// Another sort or the filter: the grid starts at the top again (focus stays on the chip)
-		val order = Triple(page.sort, page.notWatched, page.seed)
-		var shownOrder by remember { mutableStateOf(order) }
-		LaunchedEffect(order) {
-			if (order != shownOrder) {
-				shownOrder = order
-				gridState.scrollToItem(0)
-			}
-		}
 	}
 
 	/** The guide's switch frame around a group of chips. */

@@ -94,11 +94,14 @@ class FavoritesBrowseViewModel(
 	fun setSort(sort: FavoriteSort) {
 		val page = _page.value ?: return
 		val seed = if (sort == FavoriteSort.SURPRISE) System.nanoTime() else page.seed
+		// A fresh grid: the new order starts at its top at once (the old state would keep the old top title's place)
+		pageGridState = LazyGridState()
 		_page.value = page.copy(sort = sort, seed = seed)
 	}
 
 	fun toggleNotWatched() {
 		val page = _page.value ?: return
+		pageGridState = LazyGridState()
 		_page.value = page.copy(notWatched = !page.notWatched)
 	}
 

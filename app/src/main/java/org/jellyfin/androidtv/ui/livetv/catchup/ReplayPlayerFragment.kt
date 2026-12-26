@@ -481,6 +481,9 @@ class ReplayPlayerFragment : Fragment() {
 	private fun watchLive() {
 		val id = channelId.toUUIDOrNull() ?: return
 		val context = requireContext()
+		// A start still on its way must not open the replay behind the live player
+		starting?.cancel()
+		handler.removeCallbacksAndMessages(null)
 		releasePlayer()
 		show(loading = true, message = null)
 		TvManager.setLastLiveTvChannel(id)

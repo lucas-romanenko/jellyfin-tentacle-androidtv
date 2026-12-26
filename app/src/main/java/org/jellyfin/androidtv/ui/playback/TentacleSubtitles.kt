@@ -76,7 +76,8 @@ private val LANGUAGE_ALIASES = mapOf(
 	"pl" to "pol", "cs" to "cze", "ces" to "cze", "sk" to "slo", "slk" to "slo", "hu" to "hun",
 	"ro" to "rum", "ron" to "rum", "bg" to "bul", "el" to "gre", "ell" to "gre", "tr" to "tur",
 	"ar" to "ara", "he" to "heb", "fa" to "per", "fas" to "per", "hi" to "hin", "zh" to "chi",
-	"zho" to "chi", "ja" to "jpn", "ko" to "kor", "sv" to "swe", "no" to "nor", "nb" to "nob",
+	"zho" to "chi", "ja" to "jpn", "ko" to "kor", "sv" to "swe", "no" to "nor", "nb" to "nor", "nob" to "nor",
+	"nn" to "nor", "nno" to "nor",
 	"da" to "dan", "fi" to "fin", "is" to "ice", "isl" to "ice", "hr" to "hrv", "sr" to "srp",
 	"sl" to "slv", "lt" to "lit", "lv" to "lav", "et" to "est", "sq" to "alb", "sqi" to "alb",
 	"mk" to "mac", "mkd" to "mac", "hy" to "arm", "hye" to "arm", "ka" to "geo", "kat" to "geo",
@@ -140,15 +141,15 @@ fun subtitleExtras(
 }
 
 /**
- * The subtitle Tentacle added since the source was opened ([after], the title as the server lists
- * it now) for one of [wanted] (languages, in the person's order): the first full track of the
- * first language, whose index the open source ([before]) doesn't have. Null when none arrived.
+ * The subtitle Tentacle added since the source was opened, for one of [wanted] (languages, in the
+ * person's order): the first full track in [after] (the title as the server lists it now) of the
+ * first wanted language the open source ([before]) has no full track of. By language, never by
+ * index: Jellyfin numbers files beside the title in the order it finds them, so a new file can
+ * move the others. Null when none arrived.
  */
-fun arrivedTrack(wanted: List<String>, before: List<SubTrack>, after: List<SubTrack>): SubTrack? {
-	val had = before.map { it.index }.toSet()
-	val fresh = after.filter { !it.forced && it.index !in had }
-	return wanted.firstNotNullOfOrNull { lang -> fresh.firstOrNull { sameLanguage(it.language, lang) } }
-}
+fun arrivedTrack(wanted: List<String>, before: List<SubTrack>, after: List<SubTrack>): SubTrack? =
+	wanted.filter { lang -> before.none { !it.forced && sameLanguage(it.language, lang) } }
+		.firstNotNullOfOrNull { lang -> after.firstOrNull { !it.forced && sameLanguage(it.language, lang) } }
 
 /**
  * Whether a subtitle in [language] that just became ready is turned on by itself. Never over the
@@ -178,11 +179,12 @@ fun turnsOnByItself(
 }
 
 /**
- * Whether the person expects a subtitle at start ([turnsOnByItself] with nothing done yet): then a
- * missing one is announced once ("Getting English subtitles ready…").
+ * Whether the person expects a subtitle at start ([turnsOnByItself] with nothing done yet, no
+ * subtitle [showing]): then a missing one Tentacle is getting ready is announced once ("Getting
+ * English subtitles ready…").
  */
-fun expectsSubtitleAtStart(prefs: SubtitlePrefs, missing: List<String>, audioLanguage: String?): String? =
-	missing.firstOrNull { turnsOnByItself(prefs, it, audioLanguage, emptySet(), showing = false, turnedOff = false) }
+fun expectsSubtitleAtStart(prefs: SubtitlePrefs, missing: List<String>, audioLanguage: String?, showing: Boolean = false): String? =
+	missing.firstOrNull { turnsOnByItself(prefs, it, audioLanguage, emptySet(), showing = showing, turnedOff = false) }
 
 /** How long until the next status read: soon while it isn't queued yet, then every few seconds. */
 fun nextStatusReadMs(status: SubtitleStatus?, reads: Int): Long? = when {

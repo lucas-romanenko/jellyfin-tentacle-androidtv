@@ -909,6 +909,10 @@ public class PlaybackController implements PlaybackControllerNotifiable {
                     playbackInfoRetries = 0;
                     mCurrentOptions = internalOptions;
                     if (internalOptions.getSubtitleStreamIndex() == null) burningSubs = internalResponse.getSubtitleDeliveryMethod() == SubtitleDeliveryMethod.ENCODE;
+                    // A subtitle Tentacle added, opened by reopenWithSubtitle: the server may draw it
+                    // onto the picture (a format the TV can't show), and None must then reopen (#251)
+                    else if (internalOptions.getSubtitleStreamIndex() >= 0 && RemoteSubtitlePolicy.subtitleDelivery(
+                            internalResponse.getMediaSource(), internalOptions.getSubtitleStreamIndex()) == SubtitleDeliveryMethod.ENCODE) burningSubs = true;
                     startItem(item, position, internalResponse);
                 }
 
@@ -1341,21 +1345,34 @@ public class PlaybackController implements PlaybackControllerNotifiable {
     }
 
     /**
-     * Stops this stream so that it can be opened again, and gives the position to play from: where
-     * it was, or where a recording still recording was still going (GrowingRecording.kt).
-     */
-    /**
      * Open the playing title again where it is, with subtitle [index]: one Tentacle added after
-     * it opened (#251), which the open stream doesn't carry.
+     * it opened (#251), which the open stream doesn't carry. A stream the server converts is
+     * stopped there first, and the new one asked for only once that is answered, as for a retry
+     * (H1: otherwise two reads of a provider title run at once). Whether the new subtitle is
+     * drawn onto the picture is set from the new stream's answer (playInternal).
      */
     public void reopenWithSubtitle(int index) {
         if (mCurrentOptions == null || !hasFragment() || mCurrentStreamInfo == null) return;
-        long position = stopToReopen();
+        StreamInfo current = mCurrentStreamInfo;
+        BaseItemDto item = getCurrentlyPlayingItem();
+        final long position = stopToReopen();
         burningSubs = false;
         mCurrentOptions.setSubtitleStreamIndex(index);
-        play(position, index);
+        if (item != null && current.getPlayMethod() != PlayMethod.DIRECT_PLAY) {
+            reportingHelper.getValue().stopEncoding(mFragment, item, current);
+            startSpinner();
+            reportingHelper.getValue().whenStopReported(mFragment, () -> {
+                if (mFragment != null && mPlaybackState == PlaybackState.IDLE) play(position, index);
+            });
+        } else {
+            play(position, index);
+        }
     }
 
+    /**
+     * Stops this stream so that it can be opened again, and gives the position to play from: where
+     * it was, or where a recording still recording was still going (GrowingRecording.kt).
+     */
     long stopToReopen() {
         long target = GrowingRecordingKt.growingTargetMs(isGoingLive(), growingSeekPendingMs);
         stop();

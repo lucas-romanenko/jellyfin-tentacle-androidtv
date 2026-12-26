@@ -41,6 +41,8 @@ class TentacleSubtitlesTests : FunSpec({
 		sameLanguage("de-DE", "ger") shouldBe true
 		sameLanguage("eng", "fre") shouldBe false
 		sameLanguage("und", "und") shouldBe false
+		sameLanguage("nor", "nob") shouldBe true
+		sameLanguage("nb", "no") shouldBe true
 		sameLanguage(null, "eng") shouldBe false
 	}
 
@@ -80,6 +82,11 @@ class TentacleSubtitlesTests : FunSpec({
 		arrivedTrack(listOf("eng"), before, before) shouldBe null
 	}
 
+	test("arrived: by language, also when Jellyfin numbered the files again") {
+		// Movie.en.srt sorts before Movie.fr.srt: English takes French's old index
+		arrivedTrack(listOf("eng"), listOf(SubTrack(3, "fre")), listOf(SubTrack(3, "eng"), SubTrack(4, "fre"))) shouldBe SubTrack(3, "eng")
+	}
+
 	test("turns on by itself: always, asked, foreign sound; never over the person's own doing") {
 		turnsOnByItself(english, "eng", "eng", emptySet(), showing = false, turnedOff = false) shouldBe true
 		turnsOnByItself(english, "eng", "eng", emptySet(), showing = true, turnedOff = false) shouldBe false
@@ -97,6 +104,7 @@ class TentacleSubtitlesTests : FunSpec({
 		expectsSubtitleAtStart(english, listOf("eng"), "eng") shouldBe "eng"
 		expectsSubtitleAtStart(english.copy(mode = "off"), listOf("eng"), "eng") shouldBe null
 		expectsSubtitleAtStart(english, emptyList(), "eng") shouldBe null
+		expectsSubtitleAtStart(english, listOf("eng"), "eng", showing = true) shouldBe null
 	}
 
 	test("status reads: soon until queued, every 8 s while working, then stop") {

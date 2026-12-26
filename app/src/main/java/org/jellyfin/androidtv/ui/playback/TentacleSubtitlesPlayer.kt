@@ -82,14 +82,22 @@ private fun PlaybackController.fullSubtitleShowing(): Boolean =
 private fun subTracks(source: MediaSourceInfo?): List<SubTrack> =
 	source?.mediaStreams.orEmpty().filter { it.type == MediaStreamType.SUBTITLE }.map { it.toSubTrack() }
 
-/** A title Tentacle gets subtitles ready for: a film or episode on a Tentacle server, not live. */
-private fun PlaybackController.tentacleTitle(item: BaseItemDto?): Boolean =
+/** A film or episode Tentacle could get subtitles ready for: not live, not still recording, this server. */
+private fun PlaybackController.videoTitle(item: BaseItemDto?): Boolean =
 	item != null && !isLiveTv && !isGrowingRecording && mCurrentOptions?.serverId == null && item.type != BaseItemKind.TV_CHANNEL &&
-		item.type != BaseItemKind.AUDIO && youtubeVideoId(item.providerIds) == null &&
-		runCatching { tentacle().isKnownAvailable }.getOrDefault(false)
+		item.type != BaseItemKind.AUDIO && youtubeVideoId(item.providerIds) == null
 
-/** Whether the CC button shows for Tentacle's sake: on a Tentacle title, even with no tracks yet. */
-fun PlaybackController.offersTentacleSubtitles(): Boolean = tentacleTitle(currentlyPlayingItem)
+/**
+ * Whether the CC button shows for Tentacle's sake: on a Tentacle title, even with no tracks yet.
+ * Tentacle known on this server, or its subtitle choice already read for this title (the app
+ * opened straight onto it, before Home asked the plugin).
+ */
+fun PlaybackController.offersTentacleSubtitles(): Boolean {
+	val item = currentlyPlayingItem
+	if (!videoTitle(item)) return false
+	if (tentacleSubs.itemId == item?.id && tentacleSubs.prefs != null) return true
+	return runCatching { tentacle().isKnownAvailable }.getOrDefault(false)
+}
 
 /** The source's own tracks plus the ones Tentacle added since it opened. */
 fun PlaybackController.tentacleSubTracks(): List<SubTrack> =
@@ -259,7 +267,7 @@ private suspend fun PlaybackController.findTrack(
  */
 fun PlaybackController.onTentacleSubtitlesStart(item: BaseItemDto?) {
 	val watch = tentacleSubs
-	if (!tentacleTitle(item)) return watch.reset(null)
+	if (!videoTitle(item)) return watch.reset(null)
 	if (watch.itemId == item!!.id) {
 		// Reopened: a language it loaded now is no longer "arrived"
 		watch.reopening = false
@@ -271,8 +279,11 @@ fun PlaybackController.onTentacleSubtitlesStart(item: BaseItemDto?) {
 	val id = item.id
 	watch.job = fragment?.lifecycleScope?.launch {
 		val repo = tentacle()
+		// Asked once per server and kept; also when the app opened straight onto this title
+		if (!repo.checkAvailable()) return@launch
 		val prefs = repo.getSubtitlePrefs() ?: return@launch
 		watch.prefs = prefs
+		if (watch.itemId == id) fragment?.leanbackOverlayFragment?.playerGlue?.showSubtitleAction()
 		var reads = 0
 		var unlisted = 0
 		while (watch.itemId == id) {

@@ -9,11 +9,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.withTimeoutOrNull
 import org.jellyfin.androidtv.auth.repository.SessionRepository
 import org.jellyfin.androidtv.auth.repository.UserRepository
 import org.jellyfin.androidtv.ui.playback.rethrowIfCancelled
@@ -38,6 +41,12 @@ interface UserViewsRepository {
 	val recordingFolderIds: StateFlow<Set<UUID>>
 
 	fun isRecordingFolder(id: UUID?): Boolean = id != null && id in recordingFolderIds.value
+
+	/**
+	 * Waits until the server has named [recordingFolderIds], [timeoutMs] at most: a launcher card
+	 * opens a library before anything else asked for them.
+	 */
+	suspend fun awaitRecordingFolders(timeoutMs: Long = 3_000L)
 
 	fun isSupported(collectionType: CollectionType?): Boolean
 	fun allowViewSelection(collectionType: CollectionType?): Boolean
@@ -107,7 +116,8 @@ class UserViewsRepositoryImpl(
 			}
 		}.flowOn(Dispatchers.IO).shareIn(scope, SharingStarted.Lazily, replay = 1)
 
-	override val recordingFolderIds: StateFlow<Set<UUID>> = sessionChange
+	// null until the first answer (or failure)
+	private val loadedRecordingFolderIds: StateFlow<Set<UUID>?> = sessionChange
 		.flatMapLatest { session ->
 			// No Live TV, or the server can't say: every library opens as before.
 			untilLoaded("the recording folders", emptySet()) {
@@ -117,7 +127,16 @@ class UserViewsRepositoryImpl(
 				// then it names that whole library here, and the films must stay reachable.
 				folders.items.filter { it.collectionType == null }.map { it.id }.toSet()
 			}
-		}.flowOn(Dispatchers.IO).stateIn(scope, SharingStarted.Eagerly, emptySet())
+		}.flowOn(Dispatchers.IO).stateIn(scope, SharingStarted.Eagerly, null)
+
+	override val recordingFolderIds: StateFlow<Set<UUID>> = loadedRecordingFolderIds
+		.map { it.orEmpty() }.stateIn(scope, SharingStarted.Eagerly, emptySet())
+
+	override fun isRecordingFolder(id: UUID?): Boolean = id != null && id in loadedRecordingFolderIds.value.orEmpty()
+
+	override suspend fun awaitRecordingFolders(timeoutMs: Long) {
+		withTimeoutOrNull(timeoutMs) { loadedRecordingFolderIds.first { it != null } }
+	}
 
 	override fun isSupported(collectionType: CollectionType?) = collectionType !in unsupportedCollectionTypes
 	override fun allowViewSelection(collectionType: CollectionType?) = collectionType !in disallowViewSelectionCollectionTypes

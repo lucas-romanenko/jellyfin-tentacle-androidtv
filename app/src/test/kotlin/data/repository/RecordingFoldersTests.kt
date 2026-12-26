@@ -1,6 +1,7 @@
 package org.jellyfin.androidtv.data.repository
 
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.longs.shouldBeLessThan
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
@@ -24,6 +25,7 @@ import java.net.SocketException
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.thread
+import kotlin.system.measureTimeMillis
 
 /**
  * The libraries menu (toolbar / sidebar) opened the "Recordings" library -- a library on the
@@ -33,7 +35,7 @@ import kotlin.concurrent.thread
  * Recordings for them.
  */
 class RecordingFoldersTests : FunSpec({
-	class FakeJellyfin(private val status: Int, private val folders: String) : AutoCloseable {
+	class FakeJellyfin(private val status: Int, private val folders: String, private val answersAfterMs: Long = 0) : AutoCloseable {
 		val socket = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
 		val baseUrl = "http://127.0.0.1:${socket.localPort}"
 		val requests = CopyOnWriteArrayList<String>()
@@ -55,7 +57,10 @@ class RecordingFoldersTests : FunSpec({
 							requests += target
 							val path = target.substringBefore('?')
 							val (code, body) = when (path) {
-								"/LiveTv/Recordings/Folders" -> status to folders
+								"/LiveTv/Recordings/Folders" -> {
+									Thread.sleep(answersAfterMs)
+									status to folders
+								}
 								else -> 200 to """{"Items":[],"TotalRecordCount":0,"StartIndex":0}"""
 							}
 							val bytes = body.toByteArray()
@@ -111,6 +116,30 @@ class RecordingFoldersTests : FunSpec({
 
 			repo.isRecordingFolder(recordings) shouldBe true
 			repo.isRecordingFolder(movies) shouldBe false
+		}
+	}
+
+	test("a launcher card on a cold start waits for the server's answer, then opens Recordings") {
+		FakeJellyfin(200, folders, answersAfterMs = 300).use { server ->
+			val repo = repo(server)
+			repo.isRecordingFolder(recordings) shouldBe false // the first question starts the request
+
+			runBlocking { repo.awaitRecordingFolders() }
+			repo.isRecordingFolder(recordings) shouldBe true
+			repo.isRecordingFolder(movies) shouldBe false
+		}
+	}
+
+	test("a server that refuses, or is slow, doesn't hold the launcher card up") {
+		FakeJellyfin(403, "").use { server ->
+			val repo = repo(server)
+			measureTimeMillis { runBlocking { repo.awaitRecordingFolders(timeoutMs = 10_000) } } shouldBeLessThan 5_000
+			repo.isRecordingFolder(recordings) shouldBe false
+		}
+		FakeJellyfin(200, folders, answersAfterMs = 5_000).use { server ->
+			val repo = repo(server)
+			measureTimeMillis { runBlocking { repo.awaitRecordingFolders(timeoutMs = 200) } } shouldBeLessThan 3_000
+			repo.isRecordingFolder(recordings) shouldBe false
 		}
 	}
 

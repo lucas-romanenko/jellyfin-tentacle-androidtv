@@ -112,7 +112,10 @@ class UserViewsRepositoryImpl(
 			// No Live TV, or the server can't say: every library opens as before.
 			untilLoaded("the recording folders", emptySet()) {
 				val folders by api.liveTvApi.getRecordingFolders(userId = session.userId)
-				folders.items.map { it.id }.toSet()
+				// Only a library without a type, as Jellyfin makes for its recordings. Its movie or
+				// series recording path can be the folder of someone's Movies or Shows library:
+				// then it names that whole library here, and the films must stay reachable.
+				folders.items.filter { it.collectionType == null }.map { it.id }.toSet()
 			}
 		}.flowOn(Dispatchers.IO).stateIn(scope, SharingStarted.Eagerly, emptySet())
 

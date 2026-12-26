@@ -11,6 +11,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.compose.runtime.mutableStateOf
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
+import androidx.fragment.app.FragmentFactory
 import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.flowWithLifecycle
@@ -104,7 +105,13 @@ class MainActivity : FragmentActivity() {
 		HomeTiming.mark("MainActivity onCreate")
 		applyTheme()
 
+		// The process ended in the background with a player in front: what it played is gone, and
+		// made again it said there is nothing to play and went to Home. An empty fragment takes
+		// its place until the view goes back to the screen it was opened from.
+		val processEnded = savedInstanceState != null && !navigationRepository.canGoBack
+		if (processEnded) supportFragmentManager.fragmentFactory = NoPlayersFragmentFactory()
 		super.onCreate(savedInstanceState)
+		if (processEnded) supportFragmentManager.fragmentFactory = FragmentFactory()
 
 		// Inflate layout immediately so the window has content during activity
 		// transition — prevents black flash while waiting for session validation.
@@ -113,6 +120,7 @@ class MainActivity : FragmentActivity() {
 		// so skipping the fallback saves a fullscreen GPU pass per frame.
 		binding.background.setContent { AppBackground(showThemeFallback = false) }
 		setContentView(binding.root)
+		binding.contentView.processEnded = processEnded
 
 		// Replace the splash-image windowBackground (inherited from the theme for cold
 		// start) with a flat color. The window background is redrawn under everything on
@@ -288,6 +296,15 @@ class MainActivity : FragmentActivity() {
 		}
 
 		return true
+	}
+
+	override fun onRestoreInstanceState(savedInstanceState: Bundle) {
+		super.onRestoreInstanceState(savedInstanceState)
+
+		// The process ended in the background: the screens came back with the view, Back's history didn't
+		navigationRepository.restore(binding.contentView.screens)
+		// Nothing navigates after this, so no action turns Back's handling on (setupActivity)
+		if (binding.contentView.screens.isNotEmpty()) backPressedCallback.isEnabled = true
 	}
 
 	override fun onPause() {

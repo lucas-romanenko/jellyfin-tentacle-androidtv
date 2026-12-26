@@ -12,13 +12,18 @@ import androidx.core.os.ParcelCompat
 import androidx.core.os.bundleOf
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentContainerView
+import androidx.fragment.app.FragmentFactory
 import androidx.fragment.app.FragmentManager
 import androidx.fragment.app.FragmentTransaction
 import androidx.lifecycle.Lifecycle
 import org.jellyfin.androidtv.R
 import org.jellyfin.androidtv.ui.discover.DiscoverFragment
 import org.jellyfin.androidtv.ui.home.HomeFragment
+import org.jellyfin.androidtv.ui.livetv.multiview.MultiViewFragment
+import org.jellyfin.androidtv.ui.navigation.Destination
 import org.jellyfin.androidtv.ui.navigation.NavigationAction
+import org.jellyfin.androidtv.ui.playback.CustomPlaybackOverlayFragment
+import org.jellyfin.androidtv.ui.player.video.VideoPlayerFragment
 import timber.log.Timber
 import java.util.Stack
 
@@ -73,6 +78,16 @@ class DestinationFragmentView @JvmOverloads constructor(
 
 	private val history = Stack<HistoryEntry>()
 
+	// A cleared history (a start on Home, a launcher card) since this view was made
+	private var startedOver = false
+
+	/** This view is made again from its saved state in a new process: without the players. */
+	var processEnded = false
+
+	/** The screens in the history, the first one first. */
+	val screens: List<Destination.Fragment>
+		get() = history.map { Destination.Fragment(it.name.kotlin, it.arguments) }
+
 	fun navigate(action: NavigationAction.NavigateFragment) {
 		val entry = HistoryEntry(action.destination.fragment.java, action.destination.arguments)
 
@@ -84,6 +99,7 @@ class DestinationFragmentView @JvmOverloads constructor(
 			history.mapNotNull { it.fragment }.forEach { transaction.remove(it) }
 			history.clear()
 			history.push(entry)
+			startedOver = true
 		} else if (action.replace && action.addToBackStack && history.isNotEmpty()) {
 			// Remove the top-most entry before replacing it with the next
 			val currentFragment = history[history.size - 1].fragment
@@ -222,22 +238,47 @@ class DestinationFragmentView @JvmOverloads constructor(
 		val parent = state.getParcelable<Parcelable>(BUNDLE_SUPER)
 		super.onRestoreInstanceState(parent)
 
+		// The app was started anew (Home, or what a launcher card opens) before Android gave the
+		// saved screens back: they covered that screen. Drop them, and what came back with them.
+		if (startedOver) {
+			val transaction = fragmentManager.beginTransaction()
+			fragmentManager.fragments
+				.filter { it.tag == FRAGMENT_TAG_CONTENT && history.none { entry -> entry.fragment === it } }
+				.forEach { transaction.remove(it) }
+			transaction.commitAllowingStateLoss()
+			return
+		}
+
 		// Restore history
 		val savedHistory = BundleCompat.getParcelableArrayList(state, BUNDLE_HISTORY, HistoryEntry::class.java)
 		if (savedHistory != null) {
 			history.clear()
-			history.addAll(savedHistory)
+			// A player has nothing left to play: back to the screen it was opened from
+			history.addAll(savedHistory.filterNot { processEnded && endsWithTheProcess(it.name) })
 			if (history.isNotEmpty()) {
 				val transaction = fragmentManager.beginTransaction()
 				// A Home kept hidden under the last screen came back with the activity, but the
 				// history makes a new one: drop it, or it lived on unseen.
 				fragmentManager.fragments
-					.filter { it.tag == FRAGMENT_TAG_CONTENT && it.isHidden }
+					.filter { it.tag == FRAGMENT_TAG_CONTENT && (it.isHidden || it::class.java == Fragment::class.java) }
 					.forEach { transaction.remove(it) }
 				activateHistoryEntry(history.last(), transaction)
 			}
 		}
 	}
+}
+
+/** The players: what they play (the queue, the server's session) is gone with the process. */
+internal fun endsWithTheProcess(screen: Class<out Fragment>): Boolean =
+	CustomPlaybackOverlayFragment::class.java.isAssignableFrom(screen) ||
+		screen == VideoPlayerFragment::class.java ||
+		screen == MultiViewFragment::class.java
+
+/** Makes an empty fragment for each player ([endsWithTheProcess]). */
+internal class NoPlayersFragmentFactory : FragmentFactory() {
+	override fun instantiate(classLoader: ClassLoader, className: String): Fragment =
+		if (endsWithTheProcess(loadFragmentClass(classLoader, className))) Fragment()
+		else super.instantiate(classLoader, className)
 }
 
 /**

@@ -27,6 +27,16 @@ interface NavigationRepository {
 	 */
 	fun onActionHandled(action: NavigationAction)
 
+	/** The last action when the activity hasn't carried it out yet ([onActionHandled]). */
+	val pendingAction: NavigationAction?
+
+	/**
+	 * Android ended the app's process in the background and opened the activity again with its
+	 * [screens], the first one first: this history was lost with the process, so Back closed the
+	 * app. Nothing happens when there is a history, or when a screen was asked for meanwhile.
+	 */
+	fun restore(screens: List<Destination.Fragment>)
+
 	/**
 	 * The current fragment destination.
 	 */
@@ -95,6 +105,17 @@ class NavigationRepositoryImpl(
 	override fun onActionHandled(action: NavigationAction) {
 		// Only when it is still the last one: a newer action must still reach a later collector.
 		if (_currentAction.replayCache.lastOrNull() === action) _currentAction.resetReplayCache()
+	}
+
+	override val pendingAction: NavigationAction? get() = _currentAction.replayCache.lastOrNull()
+
+	override fun restore(screens: List<Destination.Fragment>) {
+		if (screens.isEmpty() || fragmentHistory.isNotEmpty() || pendingAction != null) return
+
+		Timber.i("Restoring ${screens.size} screens")
+		// The first screen is the view's root, never in fragmentHistory (#213)
+		firstScreenIsHome = screens.first().fragment == defaultDestination.fragment
+		fragmentHistory.addAll(screens.drop(1))
 	}
 
 	override fun navigate(destination: Destination, replace: Boolean) {

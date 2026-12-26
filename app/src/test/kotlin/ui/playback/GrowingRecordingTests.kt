@@ -158,13 +158,9 @@ class GrowingRecordingTests : FunSpec({
 		growingRestartsNow(restarts = 3, sinceMs = 1_800_000) shouldBe 0
 	}
 
-	test("the remux is asked to start where the player is going, so it reads there at disk speed (#253)") {
-		growingRemuxStartMs(positionMs = 1_470_000, startAtLive = false) shouldBe 1_470_000
-		growingRemuxStartMs(positionMs = 0, startAtLive = false) shouldBe 0
-		growingRemuxStartMs(positionMs = -5, startAtLive = false) shouldBe 0
-		// Watch live: past any recording, but Jellyfin writes it as hh:mm:ss (24 h would be 0:00)
-		val live = growingRemuxStartMs(positionMs = 0, startAtLive = true)
-		(live in 20 * 3_600_000L until 24 * 3_600_000L) shouldBe true
+	test("the remux is asked to start past any recording, so all of it is read at disk speed (#253)") {
+		// Jellyfin writes it as hh:mm:ss (24 h would be 0:00)
+		(GROWING_LIVE_REMUX_START_MS in 20 * 3_600_000L until 24 * 3_600_000L) shouldBe true
 	}
 
 	val hls = "https://jf.example/videos/abc/master.m3u8?DeviceId=d&VideoCodec=h264,hevc&AudioCodec=aac,mp3&TranscodeReasons=ContainerNotSupported"

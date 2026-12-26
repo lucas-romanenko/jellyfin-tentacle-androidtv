@@ -137,6 +137,12 @@ public class PlaybackController implements PlaybackControllerNotifiable {
     private boolean growingGoLivePending = false;
     // A resume (or a retry) waiting for the remux to reach this position (ms), else -1
     private long growingSeekPendingMs = -1;
+    // Jump to live waiting for the remux: where the person was, saved if they leave meanwhile, else -1
+    private long growingLeftAtMs = -1;
+    // How this stream's remux comes on, and whether it reads the recording at full speed
+    @Nullable
+    private GrowingCatchUp growingRemux;
+    private boolean growingReadsFast = false;
     // That wait (either one), ended with its stream: one opened again waits anew
     @Nullable
     private Runnable growingWait;
@@ -1028,9 +1034,10 @@ public class PlaybackController implements PlaybackControllerNotifiable {
             Timber.i("Playing a recording still recording from its start, then %d ms", position);
             // Its length is what the player has of it, never a runtime probed from the half-written file
             if (mVideoManager != null) mVideoManager.setMetaDuration(-1);
-            // The remux reads fast up to where the player is going, then 10x (#253)
-            long remuxStartMs = GrowingRecordingKt.growingRemuxStartMs(position, growingStartAtLive);
-            if (remuxStartMs > 0 && response.getMediaUrl() != null) {
+            // The remux reads all of the recording fast, not at 10x (#253)
+            growingRemux = new GrowingCatchUp(Instant.now().toEpochMilli());
+            growingReadsFast = false;
+            if (response.getMediaUrl() != null) {
                 MediaSourceInfo growingSource = response.getMediaSource();
                 org.jellyfin.sdk.model.api.MediaStream videoStream = JavaCompat.getVideoStream(growingSource);
                 java.util.Map<Integer, String> audioCodecs = new java.util.HashMap<>();
@@ -1050,13 +1057,14 @@ public class PlaybackController implements PlaybackControllerNotifiable {
                     }
                 }
                 String url = response.getMediaUrl();
-                String fastUrl = GrowingRecordingKt.growingStreamUrl(url, remuxStartMs,
+                String fastUrl = GrowingRecordingKt.growingStreamUrl(url, GrowingRecordingKt.GROWING_LIVE_REMUX_START_MS,
                         videoStream != null ? videoStream.getCodec() : null, audioCodecs,
                         growingSource.getDefaultAudioStreamIndex(), server == null || server.getServerType() == ServerType.EMBY);
                 if (fastUrl.equals(url)) {
-                    Timber.i("Growing recording: no fast start to %d ms (a stream is encoded, or not Jellyfin's HLS remux)", remuxStartMs);
+                    Timber.i("Growing recording: read at the server's own speed (a stream is encoded, or not Jellyfin's HLS remux)");
                 } else {
-                    Timber.i("Growing recording: the remux reads fast up to %d ms", remuxStartMs);
+                    Timber.i("Growing recording: the remux reads all of it fast");
+                    growingReadsFast = true;
                     response.setMediaUrl(fastUrl);
                 }
             }
@@ -1357,8 +1365,9 @@ public class PlaybackController implements PlaybackControllerNotifiable {
                 // a retry) keeps that position, not the start it plays meanwhile
                 long stopAt = mCurrentPosition;
                 if (growingRecording && growingSeekPendingMs > 0) stopAt = growingSeekPendingMs;
+                if (growingRecording && isGoingLive() && growingLeftAtMs >= 0) stopAt = growingLeftAtMs;
                 // Watch live that never got to live: nothing was watched, the saved position stays
-                Long mbPos = growingRecording && isGoingLive() ? null : Long.valueOf(stopAt * 10000);
+                Long mbPos = growingRecording && isGoingLive() && growingLeftAtMs < 0 ? null : Long.valueOf(stopAt * 10000);
                 reportingHelper.getValue().reportStopped(mFragment, getCurrentlyPlayingItem(), mCurrentStreamInfo, mbPos, growingRecording && !growingFinished);
             }
             clearPlaybackSessionOptions();
@@ -1542,6 +1551,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
 
     private void clearPlaybackSessionOptions() {
         showGrowingWait(false);
+        growingLeftAtMs = -1;
         growingSeekPendingMs = -1;
         if (growingWait != null) mHandler.removeCallbacks(growingWait);
         growingWait = null;
@@ -1598,6 +1608,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
     public void seek(long pos, boolean skipToNext) {
         if (pos <= 0) pos = 0;
         growingSeekPendingMs = -1;
+        growingLeftAtMs = -1;
         if (growingGoLivePending) {
             // The person seeks before Watch live reached the live end: theirs wins
             growingGoLivePending = false;
@@ -1899,6 +1910,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
      */
     private void growingSeekToLive() {
         growingGoLivePending = true;
+        if (growingWait != null) mHandler.removeCallbacks(growingWait);
         final long askedAt = Instant.now().toEpochMilli();
         final GrowingCatchUp catchUp = new GrowingCatchUp(askedAt);
         growingWait = new Runnable() {
@@ -1911,7 +1923,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
                 showGrowingWait();
                 if (catchUp.getAtLiveEnd() || catchUp.givenUp(now) || mVideoManager.isPlaylistComplete()) {
                     Timber.i("Growing recording: %d ms written, going live after %d ms (caught up: %b)", duration, now - askedAt, catchUp.getAtLiveEnd());
-                    jumpToLive();
+                    seekToLiveEnd();
                     finishedInitialSeek = true;
                     stopSpinner();
                     return;
@@ -1922,10 +1934,27 @@ public class PlaybackController implements PlaybackControllerNotifiable {
         mHandler.post(growingWait);
     }
 
-    /** Jump to live on a recording still recording: its live end, in this player (#239). */
+    /**
+     * Jump to live on a recording still recording: its live end, in this player (#239). While the
+     * remux is still catching up the end of what is written isn't live yet: wait, as Watch live does.
+     */
     public void jumpToLive() {
+        if (!growingRecording || isGoingLive()) return;
+        if (!growingReadsFast || growingRemux == null || growingRemux.getAtLiveEnd()
+                || !hasInitializedVideoManager() || mVideoManager.isPlaylistComplete()) {
+            seekToLiveEnd();
+            return;
+        }
+        refreshCurrentPosition();
+        growingLeftAtMs = growingSeekPendingMs > 0 ? growingSeekPendingMs : mCurrentPosition;
+        growingSeekPendingMs = -1; // a Resume still on its way: live instead
+        startSpinner();
+        growingSeekToLive();
+    }
+
+    private void seekToLiveEnd() {
         growingGoLivePending = false;
-        if (growingRecording) seek(GrowingRecordingKt.GROWING_LIVE_EDGE_MS);
+        seek(GrowingRecordingKt.GROWING_LIVE_EDGE_MS);
     }
 
     private void itemComplete() {
@@ -2171,6 +2200,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
         if (isPlaying()) {
             progressSinceError = true;
             streamHasPlayed = true;
+            if (growingRecording && growingRemux != null) growingRemux.update(mVideoManager.getDuration(), Instant.now().toEpochMilli());
             if (isLiveTv) {
                 liveProgressAt = Instant.now().toEpochMilli();
                 liveHasPlayed = true;

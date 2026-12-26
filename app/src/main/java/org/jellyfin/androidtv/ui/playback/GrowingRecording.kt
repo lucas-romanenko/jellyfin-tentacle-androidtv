@@ -18,8 +18,8 @@ import org.jellyfin.sdk.model.api.MediaSourceInfo
  * Three things differ from a finished recording:
  * - PlaybackInfo must not name the item's own media source: that id isn't offered while it
  *   records, and Jellyfin answered NoCompatibleStream (what #229 saw).
- * - The playlist always starts at 0:00 and the player seeks itself. The stream URL names where
- *   the player is going only so the remux reads fast up to there (#253, [growingStreamUrl]).
+ * - The playlist always starts at 0:00 and the player seeks itself. The stream URL names a
+ *   start only so the remux reads fast (#253, [growingStreamUrl]).
  * - Jellyfin has no runtime for the item, and treats any position it is told on an item without
  *   a runtime as "watched to the end": the first progress report marked the recording watched and
  *   set its position to 0 (checked on 10.11.8). So the reports leave the position out, the stop
@@ -42,9 +42,11 @@ const val GROWING_RESUME_WAIT_MS = 45_000L
 const val GROWING_CATCH_UP_MAX_MS = 180_000L
 
 /**
- * Where the remux starts for Watch live: past the end of any recording, so all of it is read fast
- * (how long it is can't be told from the item: its start is the programme's, without the
- * pre-padding). Under 24 h: Jellyfin writes it as hh:mm:ss.
+ * Where the remux starts, wherever the player does: past the end of any recording, so all of it is
+ * read fast and the whole timeline is there soon (at 10x there were 5 min of it after half a
+ * minute, this way all 75 min of the test clip within 20 s). How long the recording is can't be
+ * told from the item: its start is the programme's, without the pre-padding. Under 24 h: Jellyfin
+ * writes it as hh:mm:ss.
  */
 const val GROWING_LIVE_REMUX_START_MS = 23 * 3_600_000L
 
@@ -210,10 +212,6 @@ fun growingRestartsNow(restarts: Int, sinceMs: Long): Int = if (sinceMs > GROWIN
 
 /** Transcode reasons that keep every stream copied (only the container changes). */
 private val GROWING_COPY_REASONS = setOf("ContainerNotSupported", "DirectPlayError")
-
-/** The position (ms) the remux should reach fast: all of it for Watch live, else the position. */
-fun growingRemuxStartMs(positionMs: Long, startAtLive: Boolean): Long =
-	if (startAtLive) GROWING_LIVE_REMUX_START_MS else positionMs.coerceAtLeast(0)
 
 private fun queryParams(url: String): List<Pair<String, String>> =
 	url.substringAfter('?', "").split('&').filter { it.isNotEmpty() }.map {

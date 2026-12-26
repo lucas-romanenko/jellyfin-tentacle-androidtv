@@ -134,6 +134,9 @@ public class PlaybackController implements PlaybackControllerNotifiable {
     private boolean growingGoLivePending = false;
     // A resume (or a retry) waiting for the remux to reach this position (ms), else -1
     private long growingSeekPendingMs = -1;
+    // That wait (either one), ended with its stream: one opened again waits anew
+    @Nullable
+    private Runnable growingWait;
     private final LiveTuneAttempts liveTunes = new LiveTuneAttempts();
     private boolean directStreamLiveTv;
     private int playbackRetries = 0;
@@ -508,11 +511,10 @@ public class PlaybackController implements PlaybackControllerNotifiable {
             Timber.i("Player error encountered - retrying (attempt %d)", playbackRetries);
             StreamInfo failedStream = mCurrentStreamInfo;
             BaseItemDto failedItem = getCurrentlyPlayingItem();
-            stop();
+            final long position = stopToReopen();
             if (isLiveTv && mFragment != null) {
                 // Open the channel again only once the server has handled the stop of this
                 // attempt, or the new stream can be left open for good (#50).
-                final long position = mCurrentPosition;
                 startSpinner();
                 reportingHelper.getValue().whenStopReported(mFragment, () -> {
                     if (mFragment != null && mPlaybackState == PlaybackState.IDLE) play(position);
@@ -522,14 +524,13 @@ public class PlaybackController implements PlaybackControllerNotifiable {
                 // Stop the failed attempt's encode on the server first, and ask for the next
                 // stream only once that is answered: a stream still being prepared otherwise
                 // started next to the retry's (H1).
-                final long position = mCurrentPosition;
                 reportingHelper.getValue().stopEncoding(mFragment, failedItem, failedStream);
                 startSpinner();
                 reportingHelper.getValue().whenStopReported(mFragment, () -> {
                     if (mFragment != null && mPlaybackState == PlaybackState.IDLE) play(position);
                 });
             } else {
-                play(mCurrentPosition);
+                play(position);
             }
         } else {
             mPlaybackState = PlaybackState.ERROR;
@@ -1218,8 +1219,9 @@ public class PlaybackController implements PlaybackControllerNotifiable {
             startSpinner();
             mCurrentOptions.setMediaSourceId(currentMediaSource.getId());
             mCurrentOptions.setAudioStreamIndex(index);
-            stop();
-            playInternal(getCurrentlyPlayingItem(), mCurrentPosition, mCurrentOptions);
+            long position = stopToReopen();
+            growingStartAtLive = GrowingRecordingKt.isLiveEdgeStart(position);
+            playInternal(getCurrentlyPlayingItem(), growingStartAtLive ? 0 : position, mCurrentOptions);
             mPlaybackState = PlaybackState.BUFFERING;
         }
     }
@@ -1296,11 +1298,11 @@ public class PlaybackController implements PlaybackControllerNotifiable {
             if (mVideoManager != null && mVideoManager.isPlaying()) mVideoManager.stopPlayback();
             if (getCurrentlyPlayingItem() != null && mCurrentStreamInfo != null) {
                 // A recording still recording that was still on its way to its position (a resume,
-                // a retry, Watch live) keeps that position, not the start it plays meanwhile
+                // a retry) keeps that position, not the start it plays meanwhile
                 long stopAt = mCurrentPosition;
                 if (growingRecording && growingSeekPendingMs > 0) stopAt = growingSeekPendingMs;
-                else if (growingRecording && growingGoLivePending && mVideoManager != null) stopAt = mVideoManager.getDuration();
-                Long mbPos = stopAt * 10000;
+                // Watch live that never got to live: nothing was watched, the saved position stays
+                Long mbPos = growingRecording && isGoingLive() ? null : Long.valueOf(stopAt * 10000);
                 reportingHelper.getValue().reportStopped(mFragment, getCurrentlyPlayingItem(), mCurrentStreamInfo, mbPos, growingRecording && !growingFinished);
             }
             clearPlaybackSessionOptions();
@@ -1311,8 +1313,22 @@ public class PlaybackController implements PlaybackControllerNotifiable {
         // get current timestamp first
         refreshCurrentPosition();
 
+        play(stopToReopen());
+    }
+
+    /** Watch live on a recording still recording that hasn't reached live yet. */
+    private boolean isGoingLive() {
+        return growingStartAtLive || growingGoLivePending;
+    }
+
+    /**
+     * Stops this stream so that it can be opened again, and gives the position to play from: where
+     * it was, or where a recording still recording was still going (GrowingRecording.kt).
+     */
+    long stopToReopen() {
+        long target = GrowingRecordingKt.growingTargetMs(isGoingLive(), growingSeekPendingMs);
         stop();
-        play(mCurrentPosition);
+        return target >= 0 ? target : mCurrentPosition;
     }
 
     public void endPlayback(Boolean closeActivity) {
@@ -1393,6 +1409,8 @@ public class PlaybackController implements PlaybackControllerNotifiable {
 
     private void clearPlaybackSessionOptions() {
         growingSeekPendingMs = -1;
+        if (growingWait != null) mHandler.removeCallbacks(growingWait);
+        growingWait = null;
         skipPending = false;
         growingGoLivePending = false;
         mDefaultAudioIndex = -1;
@@ -1706,7 +1724,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
         final long askedAt = Instant.now().toEpochMilli();
         final GrowingCatchUp catchUp = new GrowingCatchUp(askedAt);
         if (growingRecording) growingSeekPendingMs = position;
-        mHandler.post(new Runnable() {
+        Runnable wait = new Runnable() {
             @Override
             public void run() {
                 if (mVideoManager == null)
@@ -1730,7 +1748,9 @@ public class PlaybackController implements PlaybackControllerNotifiable {
                     finishedInitialSeek = true;
                 }
             }
-        });
+        };
+        if (growingRecording) growingWait = wait;
+        mHandler.post(wait);
     }
 
     private static final int GROWING_RESTARTS = 3;
@@ -1746,7 +1766,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
         growingGoLivePending = true;
         final long askedAt = Instant.now().toEpochMilli();
         final GrowingCatchUp catchUp = new GrowingCatchUp(askedAt);
-        mHandler.post(new Runnable() {
+        growingWait = new Runnable() {
             @Override
             public void run() {
                 if (!growingGoLivePending || mVideoManager == null || !growingRecording) return;
@@ -1762,7 +1782,8 @@ public class PlaybackController implements PlaybackControllerNotifiable {
                 }
                 mHandler.postDelayed(this, 300);
             }
-        });
+        };
+        mHandler.post(growingWait);
     }
 
     /** Jump to live on a recording still recording: its live end, in this player (#239). */

@@ -141,6 +141,17 @@ fun growingResumeReady(targetMs: Long, writtenMs: Long, givenUp: Boolean): Boole
 	writtenMs >= targetMs + GROWING_EDGE_MARGIN_MS || givenUp
 
 /**
+ * Where a growing recording that is still on its way there (Watch live, a resume) goes on when its
+ * stream has to be opened again, or -1 when it is there already. Until it arrives the player's own
+ * position is only where it plays meanwhile (0:00 for Watch live, the first seconds for a resume).
+ */
+fun growingTargetMs(goingLive: Boolean, seekPendingMs: Long): Long = when {
+	goingLive -> GROWING_LIVE_EDGE_MS
+	seekPendingMs > 0 -> seekPendingMs
+	else -> -1L
+}
+
+/**
  * The position (ms) to save for a growing recording when playback stops. Under a minute in is
  * "not started" (0), as Jellyfin's own resume threshold. The end of the stream after the
  * recording finished is reported as a normal stop instead, which marks it watched.

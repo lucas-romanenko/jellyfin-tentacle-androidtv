@@ -125,6 +125,12 @@ class GrowingRecordingTests : FunSpec({
 		(stopped in 45_000L..75_000L) shouldBe true
 	}
 
+	test("a stream opened again goes on to where it was still going, else to where it plays (-1)") {
+		growingTargetMs(goingLive = true, seekPendingMs = -1) shouldBe GROWING_LIVE_EDGE_MS
+		growingTargetMs(goingLive = false, seekPendingMs = 6_300_000) shouldBe 6_300_000
+		growingTargetMs(goingLive = false, seekPendingMs = -1) shouldBe -1
+	}
+
 	test("the position saved at a stop: under a minute is not started") {
 		growingStopPosition(30_000) shouldBe 0
 		growingStopPosition(0) shouldBe 0

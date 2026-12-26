@@ -165,7 +165,8 @@ class ReportingHelper(
 	 * [growing]: a recording still recording (#239). Jellyfin would take any stop of an item
 	 * without a runtime as "watched to the end", so the stop is reported as failed (Jellyfin then
 	 * leaves the person's data alone; the encode and session still end) and the position is saved
-	 * on its own, for Resume; the watched mark stays as it was.
+	 * on its own, for Resume; the watched mark stays as it was. A null [position] (Watch live left
+	 * before it reached live) saves nothing: Resume stays where the person was.
 	 */
 	fun reportStopped(lifecycleOwner: LifecycleOwner, item: BaseItemDto, streamInfo: StreamInfo, position: Long?, growing: Boolean) {
 		val info = PlaybackStopInfo(
@@ -183,8 +184,8 @@ class ReportingHelper(
 			runCatching {
 				itemApi.playStateApi.reportPlaybackStopped(info)
 			}.onFailure { error -> Timber.e(error, "Failed to report stopped playback!") }
-			if (growing) runCatching {
-				val ticks = growingStopPosition((position ?: 0L) / 10_000L) * 10_000L
+			if (growing && position != null) runCatching {
+				val ticks = growingStopPosition(position / 10_000L) * 10_000L
 				itemApi.itemsApi.updateItemUserData(itemId = item.id, data = UpdateUserItemDataDto(playbackPositionTicks = ticks))
 			}.onFailure { error -> Timber.w(error, "Failed to save the position of a recording still recording") }
 		}

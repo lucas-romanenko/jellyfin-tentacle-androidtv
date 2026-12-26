@@ -110,9 +110,11 @@ fun sortsFor(kind: FavoriteRowKind): List<FavoriteSort> = when (kind) {
 /** Channels have no watched state: "Not watched yet" is for films and shows only. */
 fun offersNotWatched(kind: FavoriteRowKind): Boolean = kind != FavoriteRowKind.CHANNELS
 
+private val MARKS = Regex("\\p{Mn}+")
+
 private fun fold(text: String?): String =
 	java.text.Normalizer.normalize(text.orEmpty(), java.text.Normalizer.Form.NFD)
-		.replace(Regex("\\p{Mn}+"), "")
+		.replace(MARKS, "")
 		.lowercase()
 
 private fun sortName(item: BaseItemDto): String = fold(item.sortName ?: item.name)
@@ -125,17 +127,26 @@ private fun released(item: BaseItemDto): Long? =
 /** A channel number as a sortable value: "5.1" → 5.1; none or not a number = null. */
 private fun channelNumber(item: BaseItemDto): Double? = item.number?.trim()?.toDoubleOrNull()
 
-/** Values first (larger first when [desc]), titles without one last, then A to Z. */
-private fun <T : Comparable<T>> byValue(desc: Boolean, get: (BaseItemDto) -> T?): Comparator<BaseItemDto> =
-	Comparator { a, b ->
-		val va = get(a)
-		val vb = get(b)
-		when {
-			(va == null) != (vb == null) -> if (va == null) 1 else -1
-			va != null && vb != null && va != vb -> if (desc) vb.compareTo(va) else va.compareTo(vb)
-			else -> sortName(a).compareTo(sortName(b))
+/** A title with its sort name and sort value, worked out once (a sort compares each many times). */
+private class Keyed<T : Comparable<T>>(val item: BaseItemDto, val name: String, val value: T?)
+
+/**
+ * Values first (larger first when [desc]), titles without one last, then A to Z. The name and the
+ * value are made once per title, not per comparison: on the 2 GB Sony folding names inside the
+ * comparator made a page of 120 open 2 s late.
+ */
+private fun <T : Comparable<T>> List<BaseItemDto>.sortedByValue(desc: Boolean, get: (BaseItemDto) -> T?): List<BaseItemDto> =
+	map { Keyed(it, sortName(it), get(it)) }
+		.sortedWith { a, b ->
+			val va = a.value
+			val vb = b.value
+			when {
+				(va == null) != (vb == null) -> if (va == null) 1 else -1
+				va != null && vb != null && va != vb -> if (desc) vb.compareTo(va) else va.compareTo(vb)
+				else -> a.name.compareTo(b.name)
+			}
 		}
-	}
+		.map { it.item }
 
 /**
  * Surprise me: an order made from each title's id and [seed], so a live update (a title added or
@@ -163,11 +174,11 @@ fun favoritePageItems(
 	val by = if (sort in offered) sort else offered.first()
 	val list = if (notWatched && offersNotWatched(kind)) items.filter { it.userData?.played != true } else items
 	return when (by) {
-		FavoriteSort.CHANNEL_NUMBER -> list.sortedWith(byValue(desc = false, ::channelNumber))
-		FavoriteSort.A_TO_Z -> list.sortedWith(byValue<String>(desc = false) { null })
-		FavoriteSort.NEWEST -> list.sortedWith(byValue(desc = true, ::released))
-		FavoriteSort.BEST_RATED -> list.sortedWith(byValue(desc = true) { it.communityRating })
-		FavoriteSort.SHORTEST -> list.sortedWith(byValue(desc = false) { it.runTimeTicks?.takeIf { t -> t > 0 } })
+		FavoriteSort.CHANNEL_NUMBER -> list.sortedByValue(desc = false, ::channelNumber)
+		FavoriteSort.A_TO_Z -> list.sortedByValue<String>(desc = false) { null }
+		FavoriteSort.NEWEST -> list.sortedByValue(desc = true, ::released)
+		FavoriteSort.BEST_RATED -> list.sortedByValue(desc = true) { it.communityRating }
+		FavoriteSort.SHORTEST -> list.sortedByValue(desc = false) { it.runTimeTicks?.takeIf { t -> t > 0 } }
 		FavoriteSort.SURPRISE -> list.sortedBy { surpriseKey(it, seed) }
 	}
 }

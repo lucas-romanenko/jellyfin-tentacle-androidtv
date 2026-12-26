@@ -73,12 +73,15 @@ fun CustomPlaybackOverlayFragment.refreshSelectedProgram() {
  * Plays [id] after a channel switch. The previous channel was just stopped: its stream is
  * opened only once the server has handled that stop, so the provider never sees two
  * connections at once (one-connection accounts) and the late stop can't release the new
- * channel's stream (#50).
+ * channel's stream (#50). Until then another channel may be picked: only the last one is opened.
  */
 fun CustomPlaybackOverlayFragment.playChannel(id: UUID) {
 	val api by inject<ApiClient>()
 	val playbackControllerContainer by inject<PlaybackControllerContainer>()
 	val reportingHelper by inject<ReportingHelper>()
+
+	val controller = playbackControllerContainer.playbackController
+	controller?.switchingToChannel = id
 
 	lifecycleScope.launch {
 		runCatching {
@@ -88,13 +91,16 @@ fun CustomPlaybackOverlayFragment.playChannel(id: UUID) {
 		}.fold(
 			onSuccess = { channel ->
 				reportingHelper.whenStopReported(this@playChannel) {
-					playbackControllerContainer.playbackController?.setItems(listOf(channel))
-					playbackControllerContainer.playbackController?.play(0)
+					if (controller?.switchingToChannel != id) return@whenStopReported
+					controller.switchingToChannel = null
+					controller.setItems(listOf(channel))
+					controller.play(0)
 				}
 			},
 			onFailure = {
 				// Back pressed while this request ran: the player is gone, nothing to tell.
 				it.rethrowIfCancelled()
+				if (controller?.switchingToChannel != id) return@fold
 				Toast.makeText(
 					requireContext(),
 					getString(R.string.msg_video_playback_error),

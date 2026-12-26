@@ -794,14 +794,14 @@ public class CustomPlaybackOverlayFragment extends Fragment implements LiveTvGui
         }
         PlaybackController playbackController = playbackControllerContainer.getValue().getPlaybackController();
         if (playbackController == null || playbackController.getCurrentlyPlayingItem() == null) return;
-        int current = TvManager.getAllChannelsIndex(playbackController.getCurrentlyPlayingItem().getId());
+        int current = TvManager.getAllChannelsIndex(playingChannelId());
         int next = ChannelStep.steppedChannelIndex(current, channels.size(), up);
         if (next < 0 || next == current) return;
         switchChannel(channels.get(next).getId(), false);
     }
 
     public void switchChannel(UUID id, boolean hideGuide) {
-        if (playbackControllerContainer.getValue().getPlaybackController().getCurrentlyPlayingItem().getId().equals(id)) {
+        if (id.equals(playingChannelId())) {
             // same channel, just dismiss overlay
             if (hideGuide)
                 hideGuide();
@@ -957,10 +957,12 @@ public class CustomPlaybackOverlayFragment extends Fragment implements LiveTvGui
                 || PlayerGuideKt.playerGuideStale(mCurrentGuideStart, LocalDateTime.now());
     }
 
+    /** The channel that plays, or the one a switch is on its way to. */
     @Nullable
     private UUID playingChannelId() {
         PlaybackController playbackController = playbackControllerContainer.getValue().getPlaybackController();
         if (playbackController == null || playbackController.getCurrentlyPlayingItem() == null) return null;
+        if (playbackController.getSwitchingToChannel() != null) return playbackController.getSwitchingToChannel();
         return playbackController.getCurrentlyPlayingItem().getId();
     }
 

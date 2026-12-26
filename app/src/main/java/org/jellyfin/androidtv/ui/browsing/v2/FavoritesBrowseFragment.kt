@@ -135,12 +135,14 @@ class FavoritesBrowseFragment : Fragment() {
 		owner.lifecycleScope.launch {
 			owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
 				var pending: Job? = null
-				// The last watched mark Jellyfin reported per title (see notWatchedChanged)
+				// The last watched mark Jellyfin reported per title since the last reload (see notWatchedChanged)
 				val reportedPlayed = HashMap<String, Boolean>()
 				fun refreshSoon(delayMs: Long) {
 					pending?.cancel()
 					pending = launch {
 						delay(delayMs)
+						// The reload reads every mark from now on: older reported ones mustn't outrank it
+						reportedPlayed.clear()
 						viewModel.refresh()
 					}
 				}
@@ -595,14 +597,9 @@ class FavoritesBrowseFragment : Fragment() {
 			if (target != null) {
 				// Settled only once the target itself has focus (a card's onFocused sets pageFocusedId),
 				// not when Compose has put focus on some other card of the grid
-				// Once the target had focus, a press the user makes after it is left alone
-				var reached = false
-				cardFocus.getOrPut(target) { FocusRequester() }.requestFocusSettled(isFocused = {
-					reached = reached || viewModel.pageFocusedId == target
-					reached
-				})
-				// Never landed: Back from a details page should still come to the title in its place
-				if (!reached && viewModel.pageFocusedId == focused) viewModel.pageFocusedId = target
+				cardFocus.getOrPut(target) { FocusRequester() }.requestFocusSettled(isFocused = { viewModel.pageFocusedId == target })
+				// Never landed but still in the grid: Back from a details page should come to the title in its place
+				if (viewModel.pageFocusedId == focused && gridHasFocus) viewModel.pageFocusedId = target
 			} else {
 				runCatching { firstChipFocus.requestFocus() }
 			}

@@ -22,4 +22,15 @@ class PlaybackInfoRetryTests : FunSpec({
 	test("not for ever") {
 		canAskPlaybackInfoAgain(TimeoutException("x"), PLAYBACK_INFO_RETRIES) shouldBe false
 	}
+
+	test("given up on, it is still a server that doesn't answer; a refusal after the wait is a refusal") {
+		isServerNotAnswering(TimeoutException("x")) shouldBe true
+		isServerNotAnswering(InvalidStatusException(503)) shouldBe true
+		isServerNotAnswering(InvalidStatusException(401)) shouldBe false
+		isServerNotAnswering(PlaybackException()) shouldBe false
+	}
+
+	test("no error at all (an answer without a stream) is not a server that doesn't answer") {
+		isServerNotAnswering(null) shouldBe false
+	}
 })

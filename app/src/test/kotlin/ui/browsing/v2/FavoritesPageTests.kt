@@ -120,6 +120,9 @@ class FavoritesPageTests : FunSpec({
 		notWatchedChanged(FavoriteRowKind.SHOWS, emptyList(), listOf(WatchedMark("episode", played = true, position = 1200))) shouldBe false
 		notWatchedChanged(FavoriteRowKind.SHOWS, emptyList(), listOf(WatchedMark("episode", played = false, position = 1200))) shouldBe false
 		notWatchedChanged(FavoriteRowKind.CHANNELS, emptyList(), listOf(WatchedMark("x", played = true, position = 0))) shouldBe false
+		// A reload is on its way after z was marked watched; marked unwatched again before it lands
+		notWatchedChanged(FavoriteRowKind.MOVIES, films, listOf(WatchedMark(z, played = false, position = 0)), mapOf(z to true)) shouldBe true
+		notWatchedChanged(FavoriteRowKind.MOVIES, films, listOf(WatchedMark(z, played = true, position = 0)), mapOf(z to true)) shouldBe false
 	}
 
 	test("Back from the page: focus on the row's See all card while the row is still long") {

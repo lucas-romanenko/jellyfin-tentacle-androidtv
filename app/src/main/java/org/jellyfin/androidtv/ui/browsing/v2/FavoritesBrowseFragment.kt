@@ -135,6 +135,8 @@ class FavoritesBrowseFragment : Fragment() {
 		owner.lifecycleScope.launch {
 			owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
 				var pending: Job? = null
+				// The last watched mark Jellyfin reported per title (see notWatchedChanged)
+				val reportedPlayed = HashMap<String, Boolean>()
 				fun refreshSoon(delayMs: Long) {
 					pending?.cancel()
 					pending = launch {
@@ -154,11 +156,14 @@ class FavoritesBrowseFragment : Fragment() {
 								val changes = data.userDataList.map { it.itemId.toString() to it.isFavorite }
 								// While a page shows "Not watched yet", a title watched elsewhere leaves it
 								val page = viewModel.page.value
+								val marks = data.userDataList.map { WatchedMark(it.itemId.toString(), it.played, it.playbackPositionTicks) }
 								val watchedChange = page?.notWatched == true && notWatchedChanged(
 									page.kind,
 									viewModel.uiState.value.rows.firstOrNull { it.kind == page.kind }?.items.orEmpty(),
-									data.userDataList.map { WatchedMark(it.itemId.toString(), it.played, it.playbackPositionTicks) },
+									marks,
+									reportedPlayed,
 								)
+								marks.forEach { reportedPlayed[it.id] = it.played }
 								if (favoritesChanged(viewModel.shownIds, changes) || watchedChange) refreshSoon(FAVORITE_SETTLE_MS)
 							}
 						} catch (e: CancellationException) {
@@ -590,7 +595,14 @@ class FavoritesBrowseFragment : Fragment() {
 			if (target != null) {
 				// Settled only once the target itself has focus (a card's onFocused sets pageFocusedId),
 				// not when Compose has put focus on some other card of the grid
-				cardFocus.getOrPut(target) { FocusRequester() }.requestFocusSettled(isFocused = { viewModel.pageFocusedId == target })
+				// Once the target had focus, a press the user makes after it is left alone
+				var reached = false
+				cardFocus.getOrPut(target) { FocusRequester() }.requestFocusSettled(isFocused = {
+					reached = reached || viewModel.pageFocusedId == target
+					reached
+				})
+				// Never landed: Back from a details page should still come to the title in its place
+				if (!reached && viewModel.pageFocusedId == focused) viewModel.pageFocusedId = target
 			} else {
 				runCatching { firstChipFocus.requestFocus() }
 			}

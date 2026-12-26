@@ -54,7 +54,9 @@ import org.jellyfin.androidtv.ui.playback.PlaybackLauncher
 import org.jellyfin.androidtv.ui.playback.ThemeMusicPlayer
 import org.jellyfin.androidtv.ui.screensaver.InAppScreensaver
 import org.jellyfin.androidtv.ui.settings.compat.MainActivitySettings
+import org.jellyfin.androidtv.ui.startup.SavedScreens
 import org.jellyfin.androidtv.ui.startup.StartupActivity
+import org.jellyfin.androidtv.ui.startup.keepsSavedScreens
 import org.jellyfin.androidtv.ui.update.UpdatePrompt
 import org.jellyfin.androidtv.util.UUIDUtils
 import org.jellyfin.androidtv.util.applyTheme
@@ -121,6 +123,14 @@ class MainActivity : FragmentActivity() {
 		binding.background.setContent { AppBackground(showThemeFallback = false) }
 		setContentView(binding.root)
 		binding.contentView.processEnded = processEnded
+
+		// StartupActivity left the screens Android gave back to come back (the launcher icon after
+		// the process ended, #278): only this person's, never another's. Otherwise Home.
+		val resumeFor = SavedScreens.take()
+		if (resumeFor != null && !keepsSavedScreens(resumeFor, processEnded, savedInstanceState?.getString(SavedScreens.KEY_OWNER))) {
+			Timber.i("Saved screens aren't this person's: Home")
+			navigationRepository.reset(null, true)
+		}
 
 		// Replace the splash-image windowBackground (inherited from the theme for cold
 		// start) with a flat color. The window background is redrawn under everything on
@@ -296,6 +306,12 @@ class MainActivity : FragmentActivity() {
 		}
 
 		return true
+	}
+
+	override fun onSaveInstanceState(outState: Bundle) {
+		super.onSaveInstanceState(outState)
+		// Whose screens these are, for the launcher icon after the process ended (#278)
+		SavedScreens.owner(sessionRepository.currentSession.value)?.let { outState.putString(SavedScreens.KEY_OWNER, it) }
 	}
 
 	override fun onRestoreInstanceState(savedInstanceState: Bundle) {

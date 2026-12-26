@@ -50,6 +50,15 @@ of the version that removed the options.
 - Live TV multi-view (try-out): Multi-view in the guide, tick 2-4 channels, Start. One
   picture from Tentacle; the highlighted tile is heard, OK = full screen, Back = the grid.
   No screensaver while it plays, like the normal player.
+- Replays (server #867): channels whose provider keeps what they aired carry a small ↺ mark
+  after their number in the guide. OK on what's on now asks Watch live / Start from
+  beginning; OK on a programme that has ended (still kept) asks Play from the start / Tune to
+  channel; a long press on such a channel's name (or Replay earlier programmes in any of its
+  programme menus) lists what it aired by day, Today / Yesterday / the date, newest first. The
+  replay plays full screen: the programme's bar with the live edge while it's on, Left / Right a
+  minute per press (it reopens a second after the last), Play/pause, OK for Pause / Play from
+  the start / Watch live, Back leaves. The live player has Start from beginning too, once the
+  programme has run a minute. Nothing to set up on the TV.
 
 Playback choices made on the TV before (maximum bitrate and resolution, refresh-rate
 switching, audio output, external player) are kept as they were; new installs get the
@@ -62,8 +71,11 @@ purple, on the right. It ignores the rest of the press that opened it, so lettin
 picks its first choice (`OkKeyGate`); confirmations use it too.
 
 - **Guide programme**: Watch now (on now) or Tune to channel, Record this / Record every
-  episode (or their cancels), Details. No favourite here.
+  episode (or their cancels), Details. No favourite here. On a channel that can replay: Watch
+  live + Start from beginning, or Play from the start + Tune to channel, and Replay earlier
+  programmes before Details.
 - **Guide channel name**: a favourite at once ("Added to Favorites"); taking one off asks first.
+  A channel that can replay gets a menu instead: Replay earlier programmes, Add / Remove favorite.
 - **Home**: in Continue Watching, Remove from Continue Watching (the saved place goes, watched
   stays), Play from start, Mark watched, Details; other cards Mark watched / unwatched, Details.
   The row changes at once. A long press never also opens the card (`OkLongPress`).

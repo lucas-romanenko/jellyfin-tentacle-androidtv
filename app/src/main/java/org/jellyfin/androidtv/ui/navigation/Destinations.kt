@@ -23,6 +23,7 @@ import org.jellyfin.androidtv.ui.itemdetail.v2.ItemDetailsFragment
 import org.jellyfin.androidtv.ui.itemdetail.v2.TrailerPlayerFragment
 import org.jellyfin.androidtv.ui.itemdetail.MusicFavoritesListFragment
 import org.jellyfin.androidtv.ui.livetv.LiveTvGuideFragment
+import org.jellyfin.androidtv.ui.livetv.catchup.ReplayPlayerFragment
 import org.jellyfin.androidtv.ui.livetv.multiview.MultiViewFragment
 import org.jellyfin.androidtv.ui.playback.AudioNowPlayingFragment
 import org.jellyfin.androidtv.ui.playback.CustomPlaybackOverlayFragment
@@ -195,6 +196,13 @@ object Destinations {
 		fragmentDestination<RecordingsBrowseFragment>(RecordingsBrowseFragment.EXTRA_TAB to tab.name)
 	// Multi-view: Tentacle's picture of 2-4 channels (the session as JSON)
 	fun multiView(session: String) = fragmentDestination<MultiViewFragment>(MultiViewFragment.ARG_SESSION to session)
+	// A replay of a programme a channel aired (server #867): the channel, the programme's start and end (epoch s)
+	fun replayPlayer(channel: String, start: Long, end: Long, title: String) = fragmentDestination<ReplayPlayerFragment>(
+		ReplayPlayerFragment.ARG_CHANNEL to channel,
+		ReplayPlayerFragment.ARG_START to start,
+		ReplayPlayerFragment.ARG_END to end,
+		ReplayPlayerFragment.ARG_TITLE to title,
+	)
 
 	// Playback
 	val nowPlaying = fragmentDestination<AudioNowPlayingFragment>()

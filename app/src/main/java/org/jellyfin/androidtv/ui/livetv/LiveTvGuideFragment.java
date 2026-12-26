@@ -297,6 +297,8 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
         fillTimeLine(mCurrentGuideStart, getGuideHours());
         mSpinner.setVisibility(View.VISIBLE);
         mEmptyFavorites.setVisibility(View.GONE);
+        // Which channels can replay (server #867): one request with each channel load
+        GuideCatchUpKt.loadCatchUpChannels(this);
 
         if (mView == null) {
             // The person's last choice first (shared with Tentacle's web guide); Favorites when none
@@ -646,7 +648,10 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
                 }
                 if ((event.getFlags() & KeyEvent.FLAG_CANCELED_LONG_PRESS) == 0) {
                     if (mSelectedProgramView instanceof ProgramGridCell) {
-                        if (mSelectedProgram.getStartDate().isBefore(LocalDateTime.now())) {
+                        if (mSelectedProgram.getStartDate().isBefore(LocalDateTime.now()) && GuideCatchUpKt.okShowsReplayChoices(this)) {
+                            // A replay to offer: Watch live / Start from beginning, or Play from the start
+                            showProgramOptions();
+                        } else if (mSelectedProgram.getStartDate().isBefore(LocalDateTime.now())) {
                             if (mPreview != null) mPreview.handOff(mSelectedProgram.getChannelId());
                             playbackHelper.getValue().retrieveAndPlay(mSelectedProgram.getChannelId(), false, requireContext());
                         }
@@ -731,7 +736,16 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
     /** A long press of OK or the Menu key: the programme's menu, or a channel name's favourite. */
     private void showFocusedMenu() {
         if (mSelectedProgramView instanceof ProgramGridCell) showProgramOptions();
-        else if (mSelectedProgramView instanceof GuideChannelHeader) GuideMenusKt.favoriteFromGuide(this);
+        else if (mSelectedProgramView instanceof GuideChannelHeader) GuideCatchUpKt.showChannelMenu(this);
+    }
+
+    /** The replay marks of the rows on screen, after the channels that can replay came in. */
+    void refreshCatchUpMarks() {
+        if (mChannels == null) return;
+        for (int i = 0; i < mChannels.getChildCount(); i++) {
+            View child = mChannels.getChildAt(i);
+            if (child instanceof GuideChannelHeader) ((GuideChannelHeader) child).refreshCatchUp();
+        }
     }
 
     public void showProgramOptions() {

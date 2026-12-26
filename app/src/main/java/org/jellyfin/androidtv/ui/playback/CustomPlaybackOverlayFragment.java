@@ -52,6 +52,7 @@ import org.jellyfin.androidtv.ui.LiveProgramDetailPopup;
 import org.jellyfin.androidtv.ui.ObservableHorizontalScrollView;
 import org.jellyfin.androidtv.ui.ObservableScrollView;
 import org.jellyfin.androidtv.ui.ProgramGridCell;
+import org.jellyfin.androidtv.ui.playback.overlay.ReplayStartOver;
 import org.jellyfin.androidtv.ui.ScrollViewListener;
 import org.jellyfin.androidtv.ui.itemhandling.BaseItemPersonBaseRowItem;
 import org.jellyfin.androidtv.ui.itemhandling.ChapterItemInfoBaseRowItem;
@@ -1675,6 +1676,29 @@ public class CustomPlaybackOverlayFragment extends Fragment implements LiveTvGui
         } else {
             navigationRepository.getValue().reset(Destinations.INSTANCE.getHome());
         }
+    }
+
+    /**
+     * "Start from beginning" (server #867): the programme on now as a replay, in this player's
+     * place, so Back from it goes where Back from here would.
+     */
+    public void startOver() {
+        if (navigating) return;
+        PlaybackController controller = playbackControllerContainer.getValue().getPlaybackController();
+        BaseItemDto channel = controller != null ? controller.getCurrentlyPlayingItem() : null;
+        org.jellyfin.androidtv.ui.navigation.Destination.Fragment destination = ReplayStartOver.destination(channel);
+        if (destination == null) return;
+        if (!ReplayStartOver.canStartOver(channel)) {
+            Toast.makeText(requireContext(), R.string.replay_just_started, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        navigating = true;
+        // The refresh rate back, as every way out of the player does
+        WindowManager.LayoutParams params = requireActivity().getWindow().getAttributes();
+        params.preferredDisplayModeId = 0;
+        requireActivity().getWindow().setAttributes(params);
+        // onStop ends the live playback (and its connection) as the replay opens
+        navigationRepository.getValue().navigate(destination, true);
     }
 
     public void showNextUp(@NonNull UUID id) {

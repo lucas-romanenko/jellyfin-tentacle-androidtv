@@ -201,6 +201,7 @@ val appModule = module {
 	// Tentacle plugin integration
 	single { TentacleRepository(androidContext(), get(), get(), get<OkHttpFactory>().createClient(get<HttpClientOptions>())) }
 	single { org.jellyfin.androidtv.data.repository.MultiViewRepository(get(), get(), get<OkHttpFactory>().createClient(get<HttpClientOptions>())) }
+	single { org.jellyfin.androidtv.data.repository.CatchUpRepository(get(), get(), get<OkHttpFactory>().createClient(get<HttpClientOptions>())) }
 
 	viewModel { StartupViewModel(get(), get(), get(), get()) }
 	viewModel { UserLoginViewModel(get(), get(), get(), get(defaultDeviceInfo)) }

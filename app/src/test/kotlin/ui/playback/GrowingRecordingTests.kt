@@ -131,6 +131,14 @@ class GrowingRecordingTests : FunSpec({
 		growingTargetMs(goingLive = false, seekPendingMs = -1) shouldBe -1
 	}
 
+	test("on its way to live or to a position, the first minutes it plays meanwhile are not shown") {
+		growingWaits(growing = true, goingLive = true, seekPendingMs = -1, startMs = 0) shouldBe true // Watch live
+		growingWaits(growing = true, goingLive = false, seekPendingMs = -1, startMs = 6_300_000) shouldBe true // Resume, no picture yet
+		growingWaits(growing = true, goingLive = false, seekPendingMs = 6_300_000, startMs = 0) shouldBe true
+		growingWaits(growing = true, goingLive = false, seekPendingMs = -1, startMs = 0) shouldBe false // Play from start, or arrived
+		growingWaits(growing = false, goingLive = true, seekPendingMs = -1, startMs = 6_300_000) shouldBe false // finished meanwhile
+	}
+
 	test("the position saved at a stop: under a minute is not started") {
 		growingStopPosition(30_000) shouldBe 0
 		growingStopPosition(0) shouldBe 0

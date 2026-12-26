@@ -1457,8 +1457,8 @@ class TentacleRepository(
 					val body = response.body?.string()
 					when {
 						response.isSuccessful -> org.jellyfin.androidtv.ui.playback.tentacleSubtitleStatus(body)
-						// Jellyfin's own 404 (no such route: a plugin older than this app) has no detail
-						response.code == 404 && !isTentacleAnswer(body) -> org.jellyfin.androidtv.ui.playback.SubtitleStatus(
+						// Jellyfin's own 404 (no such route: a plugin older than this app) has no body
+						response.code == 404 && body.isNullOrBlank() -> org.jellyfin.androidtv.ui.playback.SubtitleStatus(
 							org.jellyfin.androidtv.ui.playback.SubtitleStatus.UNSUPPORTED, emptySet(),
 						)
 						else -> null

@@ -64,9 +64,14 @@ class TentacleSubtitleWatch {
 	var choice = 0
 	var job: Job? = null
 
+	/** A reopen waiting for play, on its own: the status watch can end and start again meanwhile. */
+	var reopenJob: Job? = null
+
 	fun reset(id: UUID?) {
 		job?.cancel()
 		job = null
+		reopenJob?.cancel()
+		reopenJob = null
 		itemId = id
 		prefs = null
 		status = null
@@ -412,8 +417,9 @@ private suspend fun PlaybackController.arrive(id: UUID, prefs: SubtitlePrefs, re
 	fun wanted() = turnsOnByItself(prefs, language, audioLanguage(), watch.asked, showing = fullSubtitleShowing(), turnedOff = watch.turnedOff)
 	Timber.i("Tentacle subtitles: %s ready (track %d in the item), turning on: %s", language, track.index, wanted())
 	// In its own coroutine: the watch keeps reading the status meanwhile (it may wait for unpause)
-	if (wanted()) watch.job?.let { parent ->
-		fragment?.lifecycleScope?.launch(parent) {
+	if (wanted()) {
+		watch.reopenJob?.cancel()
+		watch.reopenJob = fragment?.lifecycleScope?.launch {
 			reopenWhenPlaying(id, track, userPicked = watch.asked.any { sameLanguage(it, language) }) { wanted() }
 		}
 	}

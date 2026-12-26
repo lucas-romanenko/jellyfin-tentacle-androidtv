@@ -919,9 +919,11 @@ public class PlaybackController implements PlaybackControllerNotifiable {
                     if (subtitleLanguage != null && internalOptions.getSubtitleStreamIndex() != null) {
                         Integer fixed = TentacleSubtitlesPlayer.subtitleIndexIn(internalResponse.getMediaSource(),
                                 internalOptions.getSubtitleStreamIndex(), subtitleLanguage);
-                        if (fixed != null && !fixed.equals(internalOptions.getSubtitleStreamIndex())) {
-                            Timber.i("Reopen: the %s subtitle is %d in this answer, asking again", subtitleLanguage, fixed);
-                            internalOptions.setSubtitleStreamIndex(fixed);
+                        // None in that language here: open without a subtitle, never an unchecked number
+                        int wanted = fixed != null ? fixed : -1;
+                        if (wanted != internalOptions.getSubtitleStreamIndex()) {
+                            Timber.i("Reopen: the %s subtitle is %d in this answer, asking again", subtitleLanguage, wanted);
+                            internalOptions.setSubtitleStreamIndex(wanted);
                             playInternal(item, position, internalOptions);
                             return;
                         }

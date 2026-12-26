@@ -43,6 +43,9 @@ class TentacleSubtitleWatch {
 	var turnedOff = false
 	var announced = false
 	var fetching = false
+
+	/** A reopen for a new subtitle is waiting or under way: never a second one for it. */
+	var reopening = false
 	var job: Job? = null
 
 	fun reset(id: UUID?) {
@@ -56,6 +59,7 @@ class TentacleSubtitleWatch {
 		turnedOff = false
 		announced = false
 		fetching = false
+		reopening = false
 	}
 }
 
@@ -162,6 +166,7 @@ private fun PlaybackController.fetchTentacleSubtitle(language: String, another: 
 	watch.fetching = true
 	toast(context.getString(if (another) R.string.tentacle_subs_looking_another else R.string.tentacle_subs_looking, name))
 	val showingIndex = subtitleStreamIndex
+	val showingPath = currentMediaSource?.mediaStreams?.firstOrNull { it.type == MediaStreamType.SUBTITLE && it.index == showingIndex }?.path
 	fragment.lifecycleScope.launch {
 		val result = tentacle().getAnotherSubtitle(id, language)
 		if (watch.itemId != id) return@launch
@@ -172,8 +177,15 @@ private fun PlaybackController.fetchTentacleSubtitle(language: String, another: 
 				// (after a moment for Another, whose file may only be replaced in place)
 				val track = findTrack(id) { attempt, after ->
 					val inLanguage = after.filter { !it.isForced && sameLanguage(it.language, language) }
-					if (another && attempt < 1) null
-					else (inLanguage.firstOrNull { it.isExternal } ?: inLanguage.firstOrNull())?.toSubTrack()
+					if (another) {
+						// A file other than the one showing at once; the one showing (Tentacle replaced
+						// its own file in place) only after Jellyfin had time to list a new name
+						val external = inLanguage.filter { it.isExternal }
+						(external.firstOrNull { showingPath != null && it.path != showingPath }
+							?: external.firstOrNull().takeIf { attempt >= 2 })?.toSubTrack()
+					} else {
+						(inLanguage.firstOrNull { it.isExternal } ?: inLanguage.firstOrNull())?.toSubTrack()
+					}
 				}
 				if (watch.itemId != id || currentlyPlayingItem?.id != id) return@launch
 				if (track == null) return@launch toast(context.getString(R.string.tentacle_subs_in_reopen, name))
@@ -183,6 +195,8 @@ private fun PlaybackController.fetchTentacleSubtitle(language: String, another: 
 				if (!another && loaded != null) {
 					// Already open (the status reads found it first): just show it
 					setSubtitleIndex(loaded.index)
+				} else if (!another && watch.reopening) {
+					// The status reads found it first and are reopening with it
 				} else {
 					if (!another) watch.arrived = withArrived(watch.arrived, track)
 					// Another may have replaced the file showing in place: reopen to load it
@@ -204,9 +218,16 @@ private fun PlaybackController.fetchTentacleSubtitle(language: String, another: 
  */
 private suspend fun PlaybackController.reopenWhenPlaying(id: UUID, track: SubTrack, still: () -> Boolean) {
 	val language = track.language ?: return
+	val watch = tentacleSubs
+	if (watch.reopening) return
+	watch.reopening = true
 	while (isPaused && currentlyPlayingItem?.id == id) delay(1_000)
-	if (currentlyPlayingItem?.id != id || tentacleSubs.itemId != id || !still()) return
+	if (currentlyPlayingItem?.id != id || watch.itemId != id || !still()) {
+		watch.reopening = false
+		return
+	}
 	reopenWithSubtitle(track.index, language)
+	// cleared when the reopened stream starts (onTentacleSubtitlesStart)
 }
 
 /**
@@ -241,6 +262,7 @@ fun PlaybackController.onTentacleSubtitlesStart(item: BaseItemDto?) {
 	if (!tentacleTitle(item)) return watch.reset(null)
 	if (watch.itemId == item!!.id) {
 		// Reopened: a language it loaded now is no longer "arrived"
+		watch.reopening = false
 		val loaded = subTracks(currentMediaSource).filter { !it.forced }
 		watch.arrived = watch.arrived.filter { a -> loaded.none { sameLanguage(it.language, a.language) } }
 		return
@@ -274,9 +296,13 @@ fun PlaybackController.onTentacleSubtitlesStart(item: BaseItemDto?) {
 				delay(5_000)
 				continue
 			}
-			val wait = nextStatusReadMs(status, reads++) ?: break
+			// Someone picked "getting ready": keep looking (every 15 s, 10 min) after the usual reads end
+			val wait = nextStatusReadMs(status, reads++)
+				?: if (watch.asked.isNotEmpty() && reads < 60) 15_000L else break
 			delay(wait)
 		}
+		// No longer followed: the menu offers Get instead of "getting ready" forever
+		if (watch.itemId == id && watch.status?.working == true) watch.status = null
 	}
 }
 

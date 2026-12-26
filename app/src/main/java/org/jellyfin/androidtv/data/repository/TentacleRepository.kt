@@ -1500,11 +1500,12 @@ class TentacleRepository(
 		}
 	}
 
-	// Tentacle answers a subtitle fetch once the file is in place (the plugin waits 20 min)
+	// Tentacle answers a subtitle fetch once the file is in place (the plugin waits 20 min; a bit
+	// longer here, so the plugin's answer decides)
 	private val subtitleClient: OkHttpClient by lazy {
 		httpClient.newBuilder()
-			.callTimeout(20, java.util.concurrent.TimeUnit.MINUTES)
-			.readTimeout(20, java.util.concurrent.TimeUnit.MINUTES)
+			.callTimeout(22, java.util.concurrent.TimeUnit.MINUTES)
+			.readTimeout(22, java.util.concurrent.TimeUnit.MINUTES)
 			.build()
 	}
 

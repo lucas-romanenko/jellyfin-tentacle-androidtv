@@ -2351,7 +2351,16 @@ class ItemDetailsFragment : Fragment() {
 
 		seriesPlayJob = lifecycleScope.launch {
 			try {
-				val episode = viewModel.findEpisodeToContinue(series.id) ?: withContext(Dispatchers.IO) {
+				// A failed Next Up lookup falls back to the first episode instead of doing nothing
+				val toContinue = try {
+					viewModel.findEpisodeToContinue(series.id)
+				} catch (e: CancellationException) {
+					throw e
+				} catch (e: Exception) {
+					Timber.w(e, "Failed to find the episode to continue for series ${series.id}")
+					null
+				}
+				val episode = toContinue ?: withContext(Dispatchers.IO) {
 					viewModel.effectiveApi.tvShowsApi.getEpisodes(
 						seriesId = series.id,
 						isMissing = false,

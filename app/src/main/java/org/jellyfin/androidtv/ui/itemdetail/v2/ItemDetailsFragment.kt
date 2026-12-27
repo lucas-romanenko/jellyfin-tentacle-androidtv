@@ -2306,7 +2306,7 @@ class ItemDetailsFragment : Fragment() {
 				if (episode != null) {
 					play(episode, resumeStartMs(episode, prerollSeconds), false)
 				} else if (item.type == BaseItemKind.SERIES) {
-					playFirstEpisodeOfSeries(item)
+					playSeries(item)
 				}
 			}
 			else -> {
@@ -2326,26 +2326,31 @@ class ItemDetailsFragment : Fragment() {
 		play(item, 0, true)
 	}
 
-	private fun playFirstEpisodeOfSeries(series: BaseItemDto) {
-		lifecycleScope.launch {
+	private var seriesPlayJob: Job? = null
+
+	/** Play pressed before the page knows the episode to continue with (or it couldn't load it). */
+	private fun playSeries(series: BaseItemDto) {
+		// One lookup per press; a second press while it runs is ignored
+		if (seriesPlayJob?.isActive == true) return
+
+		seriesPlayJob = lifecycleScope.launch {
 			try {
-				val episodes = withContext(Dispatchers.IO) {
+				val episode = viewModel.findEpisodeToContinue(series.id) ?: withContext(Dispatchers.IO) {
 					viewModel.effectiveApi.tvShowsApi.getEpisodes(
 						seriesId = series.id,
 						isMissing = false,
 						limit = 1,
 						fields = ItemRepository.itemFields,
 					).content
-				}
-				val firstEpisode = episodes.items.firstOrNull()
-				if (firstEpisode != null) {
+				}.items.firstOrNull()
+				if (episode != null) {
 					val prerollSeconds = userPreferences[UserPreferences.resumeSubtractDuration].toIntOrNull() ?: 0
-					play(firstEpisode, resumeStartMs(firstEpisode, prerollSeconds), false)
+					play(episode, resumeStartMs(episode, prerollSeconds), false)
 				} else {
 					Timber.w("No episodes found for series ${series.id}")
 				}
 			} catch (e: ApiClientException) {
-				Timber.e(e, "Failed to get first episode for series ${series.id}")
+				Timber.e(e, "Failed to get the episode to play for series ${series.id}")
 			}
 		}
 	}
@@ -2694,13 +2699,24 @@ class ItemDetailsFragment : Fragment() {
 }
 
 /**
- * The episode series or season Play starts: the series' Next Up episode, or the season's first
+ * The episode series or season Play starts: the one to continue the series with, or the season's first
  * unfinished episode (its first one when all are watched). Null when there is none loaded.
  */
 internal fun playEpisode(item: BaseItemDto, uiState: ItemDetailsUiState): BaseItemDto? = when (item.type) {
 	BaseItemKind.SERIES -> uiState.nextUp.firstOrNull()
 	BaseItemKind.SEASON -> uiState.episodes.firstOrNull { !(it.userData?.played ?: false) } ?: uiState.episodes.firstOrNull()
 	else -> null
+}
+
+/**
+ * The episode a series continues with: the half-watched one when nothing was finished after it,
+ * else the series' [nextUp].
+ */
+internal fun episodeToContinue(halfWatched: BaseItemDto?, finished: BaseItemDto?, nextUp: BaseItemDto?): BaseItemDto? {
+	if (halfWatched == null || finished == null) return halfWatched ?: nextUp
+	val watchedAt = halfWatched.userData?.lastPlayedDate ?: return nextUp
+	val finishedAt = finished.userData?.lastPlayedDate ?: return nextUp
+	return if (watchedAt > finishedAt) halfWatched else nextUp
 }
 
 /** Where an item resumes: its saved position minus the preroll, never below 0. */

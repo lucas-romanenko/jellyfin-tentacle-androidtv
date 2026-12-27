@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -28,9 +30,11 @@ import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.BaseItemPerson
 import org.jellyfin.sdk.model.api.ItemFields
+import org.jellyfin.sdk.model.api.ItemFilter
 import org.jellyfin.sdk.model.api.ItemSortBy
 import org.jellyfin.sdk.model.api.MediaStreamType
 import org.jellyfin.sdk.model.api.PersonKind
+import org.jellyfin.sdk.model.api.SortOrder
 import org.jellyfin.sdk.model.api.VideoRangeType
 import timber.log.Timber
 import java.util.UUID
@@ -310,18 +314,55 @@ class ItemDetailsViewModel(
 
 	private suspend fun loadNextUp(seriesId: UUID) {
 		try {
-			val nextUp = withContext(Dispatchers.IO) {
-				effectiveApi.tvShowsApi.getNextUp(
-					seriesId = seriesId,
-					fields = ItemRepository.itemFields,
-					limit = 1,
-				).content
-			}
-			_uiState.value = _uiState.value.copy(nextUp = nextUp.items)
+			_uiState.value = _uiState.value.copy(nextUp = listOfNotNull(findEpisodeToContinue(seriesId)))
 		} catch (err: Exception) {
 			coroutineContext.ensureActive()
 			Timber.w(err, "Failed to load next up")
 		}
+	}
+
+	/**
+	 * The episode Play on a series continues with. Jellyfin's Next Up only counts finished
+	 * episodes: until one is finished it answers the first episode, and afterwards the one after
+	 * it, even when the viewer left off halfway in another one. So the half-watched episode wins
+	 * when it was watched last.
+	 */
+	suspend fun findEpisodeToContinue(seriesId: UUID): BaseItemDto? = withContext(Dispatchers.IO) {
+		coroutineScope {
+			val inProgress = async { lastWatchedEpisode(seriesId, ItemFilter.IS_RESUMABLE) }
+			val nextUp = effectiveApi.tvShowsApi.getNextUp(
+				seriesId = seriesId,
+				fields = ItemRepository.itemFields,
+				limit = 1,
+			).content.items.firstOrNull()
+
+			val halfWatched = inProgress.await().getOrNull()
+			if (halfWatched == null || halfWatched.id == nextUp?.id) return@coroutineScope nextUp
+
+			// Without an answer about the finished episodes, Next Up stays the choice
+			val finished = lastWatchedEpisode(seriesId, ItemFilter.IS_PLAYED).getOrElse { return@coroutineScope nextUp }
+			episodeToContinue(halfWatched, finished, nextUp)
+		}
+	}
+
+	/** The episode of the series watched last among those matching [filter], null when there is none. */
+	private suspend fun lastWatchedEpisode(seriesId: UUID, filter: ItemFilter): Result<BaseItemDto?> = try {
+		Result.success(
+			effectiveApi.itemsApi.getItems(
+				parentId = seriesId,
+				recursive = true,
+				includeItemTypes = setOf(BaseItemKind.EPISODE),
+				filters = setOf(filter),
+				sortBy = setOf(ItemSortBy.DATE_PLAYED),
+				sortOrder = setOf(SortOrder.DESCENDING),
+				fields = ItemRepository.itemFields,
+				limit = 1,
+			).content.items.firstOrNull()
+		)
+	} catch (err: Exception) {
+		coroutineContext.ensureActive()
+		Timber.w(err, "Failed to load the last watched episode ($filter)")
+		Result.failure(err)
 	}
 
 	private suspend fun loadSimilar(itemId: UUID) {

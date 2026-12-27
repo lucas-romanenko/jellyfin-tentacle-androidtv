@@ -333,6 +333,7 @@ and has no callers: don't wire it to a button for ordinary users.
 | Method | Path | Auth |
 |---|---|---|
 | POST | `/Tentacle/Refresh` | admin |
+| GET | `/Tentacle/Recordings/{itemId}/growing.m3u8` (`?ApiKey=`, a recording in progress, #253; 404 = remux) | user |
 | GET | `/TentacleDiscover/Activity` | user |
 | POST | `/TentacleDiscover/AddToRadarr` | user |
 | POST | `/TentacleDiscover/AddToSonarr` | user |

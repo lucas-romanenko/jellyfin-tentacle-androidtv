@@ -286,16 +286,13 @@ private const val GROWING_LIST_CAUGHT_UP = "#EXT-X-TENTACLE-CAUGHT-UP"
  */
 const val GROWING_LIST_WAIT_MS = 60_000L
 
-/** The player's default position, for Watch live: the live end of the list. */
-const val GROWING_LIST_DEFAULT_POSITION = -1L
-
 /** The list's URL on [baseUrl] (the item's own server) with the person's own token. */
 fun growingListUrl(baseUrl: String, itemId: java.util.UUID, token: String): String =
 	baseUrl.trimEnd('/') + "/Tentacle/Recordings/" + itemId.toString().replace("-", "") +
 		"/growing.m3u8?ApiKey=" + java.net.URLEncoder.encode(token, "UTF-8")
 
 /** What the plugin's list says, or null for a body that isn't one. */
-data class GrowingList(val segments: Int, val caughtUp: Boolean, val ended: Boolean)
+data class GrowingList(val segments: Int, val caughtUp: Boolean, val ended: Boolean, val durationMs: Long = 0)
 
 fun parseGrowingList(body: String?): GrowingList? {
 	if (body == null || !body.trimStart().startsWith("#EXTM3U")) return null
@@ -304,6 +301,8 @@ fun parseGrowingList(body: String?): GrowingList? {
 		segments = lines.count { it.startsWith("#EXTINF") },
 		caughtUp = lines.any { it == GROWING_LIST_CAUGHT_UP },
 		ended = lines.any { it == "#EXT-X-ENDLIST" },
+		durationMs = lines.filter { it.startsWith("#EXTINF:") }
+			.sumOf { Math.round((it.removePrefix("#EXTINF:").substringBefore(',').trim().toDoubleOrNull() ?: 0.0) * 1000) },
 	)
 }
 
@@ -331,12 +330,13 @@ fun growingListUsable(
 }
 
 /**
- * Where the player starts in the list: Watch live at its default position (the live end), from
- * the start at 1 ms (0 is "the default position" to Media3, the live end of a live playlist),
- * a resume at its position.
+ * Where the player starts in a list of [listMs] (what the list held when it was read): Watch live
+ * just behind its end ([growingSeekTarget], as Jellyfin Web does: the list's own start is 0:00,
+ * which Media3 takes for its default position), from the start at 1 ms (0 is "the default
+ * position" to Media3), a resume at its position, never past what's written.
  */
-fun growingListStartMs(live: Boolean, positionMs: Long): Long = when {
-	live -> GROWING_LIST_DEFAULT_POSITION
+fun growingListStartMs(live: Boolean, positionMs: Long, listMs: Long): Long = when {
+	live -> growingSeekTarget(Long.MAX_VALUE, listMs).let { if (it == Long.MAX_VALUE) 1L else it }
 	positionMs <= 0 -> 1L
-	else -> positionMs
-}
+	else -> growingSeekTarget(positionMs, listMs)
+}.coerceAtLeast(1L)

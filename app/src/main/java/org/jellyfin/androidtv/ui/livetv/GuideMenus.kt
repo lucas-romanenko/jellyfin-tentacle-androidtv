@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jellyfin.androidtv.R
+import org.jellyfin.androidtv.ui.cancelRecordingQuestion
 import org.jellyfin.androidtv.auth.repository.UserRepository
 import org.jellyfin.androidtv.data.model.DataRefreshService
 import org.jellyfin.androidtv.data.repository.CatchUpRepository
@@ -227,10 +228,9 @@ private fun LiveTvGuideFragment.recordFromGuide(cell: ProgramGridCell, program: 
 
 private fun LiveTvGuideFragment.confirmCancelFromGuide(cell: ProgramGridCell, program: BaseItemDto) {
 	val timerId = program.timerId ?: return
-	val recordingNow = program.startDate?.isAfter(LocalDateTime.now()) == false
 	TvMenus.confirm(
 		activity = requireActivity(),
-		message = getString(if (recordingNow) R.string.msg_cancel_recording_in_progress else R.string.msg_cancel_recording),
+		message = getString(cancelRecordingQuestion(program.startDate, LocalDateTime.now())),
 		confirmLabel = getString(R.string.lbl_cancel_recording),
 		cancelLabel = getString(R.string.lbl_keep_it),
 	) {

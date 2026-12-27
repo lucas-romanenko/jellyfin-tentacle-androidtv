@@ -2,9 +2,12 @@ package org.jellyfin.androidtv.auth.repository
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -22,6 +25,7 @@ import org.jellyfin.androidtv.util.EmbyCompatInterceptor
 import org.jellyfin.androidtv.util.sdk.forUser
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.exception.ApiClientException
+import org.jellyfin.sdk.api.client.exception.InvalidStatusException
 import org.jellyfin.sdk.api.client.extensions.clientLogApi
 import org.jellyfin.sdk.api.client.extensions.userApi
 import org.jellyfin.sdk.model.DeviceInfo
@@ -48,10 +52,31 @@ interface SessionRepository {
 	val currentSession: StateFlow<Session?>
 	val state: StateFlow<SessionRepositoryState>
 
+	/** The sign-in that failed only because the server didn't answer. It is still good: see [retryUnanswered]. */
+	val unanswered: StateFlow<Session?>
+
 	suspend fun restoreSession(destroyOnly: Boolean)
 	suspend fun switchCurrentSession(serverId: UUID, userId: UUID): Boolean
 	fun destroyCurrentSession()
 }
+
+/**
+ * Signs in again once the server answers, for as long as this runs. A TV box is often up before
+ * its network or VPN is, and that is no reason to ask who is watching.
+ * Nothing is tried while [allowed] is false (someone is typing a password or a PIN).
+ */
+suspend fun SessionRepository.retryUnanswered(waitMs: Long = 3_000, allowed: () -> Boolean) {
+	while (true) {
+		val session = unanswered.filterNotNull().first()
+		delay(waitMs)
+		if (state.value != SessionRepositoryState.READY || unanswered.value != session || !allowed()) continue
+		// Not cancellable: half a switch would leave the state at SWITCHING_SESSION
+		withContext(NonCancellable) { switchCurrentSession(session.serverId, session.userId) }
+	}
+}
+
+/** A 401 is an answer; no answer, or a server that is still starting (5xx), is not. */
+internal fun ApiClientException.isNoAnswer() = this !is InvalidStatusException || status >= 500
 
 class SessionRepositoryImpl(
 	private val authenticationPreferences: AuthenticationPreferences,
@@ -71,6 +96,8 @@ class SessionRepositoryImpl(
 	override val currentSession = _currentSession.asStateFlow()
 	private val _state = MutableStateFlow(SessionRepositoryState.READY)
 	override val state = _state.asStateFlow()
+	private val _unanswered = MutableStateFlow<Session?>(null)
+	override val unanswered = _unanswered.asStateFlow()
 
 	override suspend fun restoreSession(destroyOnly: Boolean): Unit = withContext(NonCancellable) {
 		currentSessionMutex.withLock {
@@ -126,6 +153,7 @@ class SessionRepositoryImpl(
 		userRepository.setCurrentUser(null)
 		serverRepository.setCurrentServer(null)
 		_currentSession.value = null
+		_unanswered.value = null
 		_state.value = SessionRepositoryState.READY
 	}
 
@@ -152,7 +180,10 @@ class SessionRepositoryImpl(
 			HomeTiming.mark("session: server check")
 			server = serverRepository.getServer(session.serverId, true)
 			HomeTiming.mark("session: server check done")
-			if (server == null || !server.versionSupported) return false
+			if (server == null || !server.versionSupported) {
+				_unanswered.value = null
+				return false
+			}
 		}
 
 		val deviceInfo = session?.let { defaultDeviceInfo.forUser(it.userId) } ?: defaultDeviceInfo
@@ -218,6 +249,7 @@ class SessionRepositoryImpl(
 						userRepository.setCurrentUser(null)
 						serverRepository.setCurrentServer(null)
 						preferencesRepository.onSessionChanged()
+						_unanswered.value = null
 						return false
 					}
 					try {
@@ -232,6 +264,7 @@ class SessionRepositoryImpl(
 							} catch (err: ApiClientException) {
 						Timber.e(err, "Unable to authenticate: bad response when getting user info")
 						destroyCurrentSession()
+						if (err.isNoAnswer()) _unanswered.value = session
 						return false
 					}
 					val crashReportUrl = userApiClient.clientLogApi.logFileUrl()
@@ -241,6 +274,7 @@ class SessionRepositoryImpl(
 			}
 		}
 		_currentSession.value = session
+		_unanswered.value = null
 
 		if (server != null) {
 			val type = server.serverType.name

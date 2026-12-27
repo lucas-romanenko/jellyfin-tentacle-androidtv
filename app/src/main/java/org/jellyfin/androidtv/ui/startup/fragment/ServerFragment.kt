@@ -33,6 +33,7 @@ import org.jellyfin.androidtv.auth.model.User
 import org.jellyfin.androidtv.auth.repository.AuthenticationRepository
 import org.jellyfin.androidtv.auth.repository.ServerRepository
 import org.jellyfin.androidtv.auth.repository.ServerUserRepository
+import org.jellyfin.androidtv.auth.repository.SessionRepository
 import org.jellyfin.androidtv.data.service.BackgroundService
 import org.jellyfin.androidtv.databinding.FragmentServerBinding
 import org.jellyfin.androidtv.ui.card.UserCardView
@@ -54,6 +55,7 @@ class ServerFragment : Fragment() {
 	private val startupViewModel: StartupViewModel by activityViewModel()
 	private val markdownRenderer: MarkdownRenderer by inject()
 	private val authenticationRepository: AuthenticationRepository by inject()
+	private val sessionRepository: SessionRepository by inject()
 	private val serverUserRepository: ServerUserRepository by inject()
 	private val backgroundService: BackgroundService by inject()
 	private var _binding: FragmentServerBinding? = null
@@ -122,6 +124,12 @@ class ServerFragment : Fragment() {
 		startupViewModel.loadUsers(server)
 
 		onServerChange(server)
+
+		// Shows and hides "The server isn't answering" (StartupActivity keeps trying)
+		sessionRepository.unanswered
+			.flowWithLifecycle(viewLifecycleOwner.lifecycle, Lifecycle.State.STARTED)
+			.onEach { onServerChange(startupViewModel.getServer(server.id) ?: server) }
+			.launchIn(viewLifecycleOwner.lifecycleScope)
 
 		lifecycleScope.launch {
 			lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -218,7 +226,10 @@ class ServerFragment : Fragment() {
 			navigateFragment<SelectServerFragment>(keepToolbar = true)
 		}
 
-		if (!server.versionSupported) {
+		if (sessionRepository.unanswered.value != null) {
+			binding.notification.isVisible = true
+			binding.notification.text = getString(R.string.msg_server_not_answering_waiting)
+		} else if (!server.versionSupported) {
 			binding.notification.isVisible = true
 			binding.notification.text = getString(
 				R.string.server_unsupported_notification,

@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jellyfin.androidtv.R
@@ -55,12 +56,31 @@ import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.ItemFields
 import org.jellyfin.sdk.model.api.ItemSortBy
 import org.jellyfin.sdk.model.api.SortOrder
+import org.jellyfin.sdk.model.api.request.GetItemsRequest
 import timber.log.Timber
 import java.util.UUID
 
 internal enum class PlaylistDialogMode {
 	SELECT_SERVER, MAIN, SELECT_PLAYLIST
 }
+
+/**
+ * The dialog shows names only. With user data Jellyfin first works out the watched state of every
+ * entry of every playlist: 13 to 29 s on a large catalogue, up to the client's 30 s limit.
+ */
+internal fun playlistsToAddTo() = GetItemsRequest(
+	includeItemTypes = setOf(BaseItemKind.PLAYLIST),
+	recursive = true,
+	sortBy = setOf(ItemSortBy.SORT_NAME),
+	sortOrder = setOf(SortOrder.ASCENDING),
+	fields = setOf(ItemFields.CAN_DELETE),
+	enableUserData = false,
+	enableImages = false,
+)
+
+internal fun noPlaylistsText(failed: Boolean) =
+	if (failed) "Couldn't load your playlists. Go back and try again."
+	else "No playlists found. Create a new one!"
 
 @Composable
 fun AddToPlaylistDialog(
@@ -81,6 +101,7 @@ fun AddToPlaylistDialog(
 	var mode by remember { mutableStateOf(initialMode) }
 	var playlists by remember { mutableStateOf<List<BaseItemDto>>(emptyList()) }
 	var loadingPlaylists by remember { mutableStateOf(false) }
+	var playlistsFailed by remember { mutableStateOf(false) }
 	var selectedServerSession by remember {
 		mutableStateOf(serverSessions.firstOrNull())
 	}
@@ -90,20 +111,18 @@ fun AddToPlaylistDialog(
 	LaunchedEffect(mode, selectedServerSession) {
 		if (mode == PlaylistDialogMode.SELECT_PLAYLIST) {
 			playlists = emptyList()
+			playlistsFailed = false
 			loadingPlaylists = true
 			try {
 				val response = withContext(Dispatchers.IO) {
-					activeApi.itemsApi.getItems(
-						includeItemTypes = setOf(BaseItemKind.PLAYLIST),
-						recursive = true,
-						sortBy = setOf(ItemSortBy.SORT_NAME),
-						sortOrder = setOf(SortOrder.ASCENDING),
-						fields = setOf(ItemFields.CAN_DELETE),
-					)
+					activeApi.itemsApi.getItems(playlistsToAddTo())
 				}
 				playlists = response.content.items.filter { it.canDelete == true }
+			} catch (e: CancellationException) {
+				throw e
 			} catch (e: Exception) {
 				Timber.e(e, "Failed to load playlists")
+				playlistsFailed = true
 			}
 			loadingPlaylists = false
 		}
@@ -235,7 +254,7 @@ fun AddToPlaylistDialog(
 							}
 						} else if (playlists.isEmpty()) {
 							androidx.compose.material3.Text(
-								text = "No playlists found. Create a new one!",
+								text = noPlaylistsText(playlistsFailed),
 								color = Color.White.copy(alpha = 0.5f),
 								fontSize = 14.sp,
 								modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),

@@ -205,4 +205,61 @@ class GrowingRecordingTests : FunSpec({
 		val bad = "https://jf.example/videos/abc/master.m3u8?VideoCodec=h264&AudioCodec=aac&TranscodeReasons=%E0%A4%A"
 		url(bad, 60_000) shouldBe bad
 	}
+
+	test("the plugin's list URL: the item's server, the id, the person's token (#253)") {
+		val id = UUID.fromString("0a1b2c3d-0000-1111-2222-333344445555")
+		growingListUrl("https://jf.example/", id, "t k+/") shouldBe
+			"https://jf.example/Tentacle/Recordings/0a1b2c3d000011112222333344445555/growing.m3u8?ApiKey=t+k%2B%2F"
+		growingListUrl("http://10.0.0.2:8096", id, "abc") shouldBe
+			"http://10.0.0.2:8096/Tentacle/Recordings/0a1b2c3d000011112222333344445555/growing.m3u8?ApiKey=abc"
+	}
+
+	test("the list says how many segments it has, whether it caught up and whether it ended (#253)") {
+		val head = "#EXTM3U\n#EXT-X-VERSION:4\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXT-X-START:TIME-OFFSET=0\n"
+		val seg = "#EXTINF:6.0,\n#EXT-X-BYTERANGE:100@0\ngrowing.ts?ApiKey=x\n"
+		parseGrowingList(head + seg + seg) shouldBe GrowingList(segments = 2, caughtUp = false, ended = false, durationMs = 12_000)
+		parseGrowingList(head + seg + "#EXT-X-TENTACLE-CAUGHT-UP\n") shouldBe GrowingList(1, caughtUp = true, ended = false, durationMs = 6_000)
+		parseGrowingList(head + seg + "#EXT-X-DISCONTINUITY\n#EXTINF:5.96,\ngrowing.ts\n#EXT-X-ENDLIST\r\n") shouldBe
+			GrowingList(2, caughtUp = false, ended = true, durationMs = 11_960)
+		parseGrowingList(head) shouldBe GrowingList(0, caughtUp = false, ended = false)
+		parseGrowingList("<html>not found</html>") shouldBe null
+		parseGrowingList("") shouldBe null
+		parseGrowingList(null) shouldBe null
+	}
+
+	test("Watch live and a resume wait for a list still reading in, from the start never, nothing past 60 s (#253)") {
+		val cold = GrowingList(10, caughtUp = false, ended = false)
+		growingListWaits(cold, live = true, startMs = 0, waitedMs = 0) shouldBe true
+		growingListWaits(cold, live = false, startMs = 1_200_000, waitedMs = 5_000) shouldBe true
+		growingListWaits(cold, live = false, startMs = 0, waitedMs = 0) shouldBe false
+		growingListWaits(cold, live = true, startMs = 0, waitedMs = GROWING_LIST_WAIT_MS) shouldBe false
+		growingListWaits(cold.copy(caughtUp = true), live = true, startMs = 0, waitedMs = 0) shouldBe false
+		growingListWaits(cold.copy(ended = true), live = true, startMs = 0, waitedMs = 0) shouldBe false
+	}
+
+	test("the list is used only where Jellyfin's remux would copy every stream, on Jellyfin, not after it failed (#253)") {
+		fun usable(u: String? = hls, video: String? = "h264", audio: Map<Int, String> = aac, default: Int? = 1,
+			picked: Int? = null, emby: Boolean = false, failed: Boolean = false) =
+			growingListUsable(u, video, audio, default, picked, emby, failed)
+		usable() shouldBe true
+		usable(picked = 1) shouldBe true
+		usable(u = null) shouldBe false
+		usable(emby = true) shouldBe false
+		usable(failed = true) shouldBe false
+		usable(video = "hevc", u = hls.replace("h264,hevc", "h264")) shouldBe false
+		usable(audio = mapOf(1 to "mp2")) shouldBe false
+		// A track the person picked that isn't the default: the list would play the player's own default
+		usable(audio = mapOf(1 to "aac", 2 to "aac"), picked = 2) shouldBe false
+		usable(audio = mapOf(1 to "aac", 2 to "aac"), default = null, picked = 1) shouldBe true
+	}
+
+	test("the list starts just behind its end for Watch live, at 1 ms from the start (0 is the default to Media3), else at the position (#253)") {
+		growingListStartMs(live = true, positionMs = 0, listMs = 3_600_000) shouldBe 3_600_000 - GROWING_EDGE_MARGIN_MS
+		growingListStartMs(live = true, positionMs = 0, listMs = 4_000) shouldBe 1L
+		growingListStartMs(live = true, positionMs = 0, listMs = 0) shouldBe 1L
+		growingListStartMs(live = false, positionMs = 0, listMs = 3_600_000) shouldBe 1L
+		growingListStartMs(live = false, positionMs = -3, listMs = 3_600_000) shouldBe 1L
+		growingListStartMs(live = false, positionMs = 1_470_000, listMs = 3_600_000) shouldBe 1_470_000L
+		growingListStartMs(live = false, positionMs = 9_000_000, listMs = 3_600_000) shouldBe 3_600_000 - GROWING_EDGE_MARGIN_MS
+	}
 })

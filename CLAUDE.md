@@ -144,7 +144,9 @@ seasonal effects.
   under another media source id, so never send the item's own id to PlaybackInfo (that was
   #229's NoCompatibleStream); and never report a position for it, or Jellyfin marks it watched
   with position 0 (no runtime = "watched to the end"). Stop is reported `Failed`, the
-  position saved on its own.
+  position saved on its own. It plays the plugin's byte-range list
+  (`/Tentacle/Recordings/{id}/growing.m3u8`, #253) where the remux would copy every stream;
+  a 404, an older plugin or a player error on it keeps Jellyfin's remux, all waits included.
 - Refresh rate (`ui/playback/DisplayModeSwitch.kt`): the player asks for a display mode
   (`preferredDisplayModeId`) when the TV's "Match content frame rate" is Always. Media3's
   own `Surface.setFrameRate` is seamless-only, which over HDMI never leaves 60 Hz, so

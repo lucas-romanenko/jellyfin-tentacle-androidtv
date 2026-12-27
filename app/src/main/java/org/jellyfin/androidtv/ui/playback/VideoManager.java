@@ -512,6 +512,16 @@ public class VideoManager {
      *                  recording still recording is a live (EVENT) playlist from 0:00 (#239)
      */
     public void setMediaStreamInfo(ApiClient api, StreamInfo streamInfo, boolean fromStart) {
+        // 1 ms, not 0: Media3's MaskingMediaSource takes a start of 0 for "the default
+        // position", which on a live playlist is its live edge (3:42 into a 13 min recording
+        // on the Sony, 30 Oct)
+        setMediaStreamInfo(api, streamInfo, fromStart ? 1L : -1L);
+    }
+
+    /**
+     * @param startMs where to start (ms, above 0), or 0 and below for the player's default position
+     */
+    public void setMediaStreamInfo(ApiClient api, StreamInfo streamInfo, long startMs) {
         mLastPlayerError = null;
         String path = streamInfo.getMediaUrl();
         if (path == null) {
@@ -548,10 +558,7 @@ public class VideoManager {
             }
             MediaItem mediaItem = mediaItemBuilder.build();
 
-            // 1 ms, not 0: Media3's MaskingMediaSource takes a start of 0 for "the default
-            // position", which on a live playlist is its live edge (3:42 into a 13 min recording
-            // on the Sony, 30 Oct)
-            if (fromStart) mExoPlayer.setMediaItem(mediaItem, 1);
+            if (startMs > 0) mExoPlayer.setMediaItem(mediaItem, startMs);
             else mExoPlayer.setMediaItem(mediaItem);
             mExoPlayer.prepare();
         } catch (IllegalStateException e) {

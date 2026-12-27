@@ -146,6 +146,20 @@ public class PlaybackController implements PlaybackControllerNotifiable {
     // That wait (either one), ended with its stream: one opened again waits anew
     @Nullable
     private Runnable growingWait;
+    // #253: the plugin's byte-range list of the growing file (GrowingRecording.kt), played instead
+    // of Jellyfin's remux: whether this stream is that list, the answer the list was asked for
+    // (and what it found, null = none), the ask still on its way (stop() drops it), and the item
+    // whose list failed in the player (its retries take the remux)
+    private boolean growingByteRange = false;
+    @Nullable
+    private StreamInfo growingListAskedFor;
+    @Nullable
+    private GrowingList growingListFound;
+    @Nullable
+    private String growingListFoundUrl;
+    private int growingListAsk = 0;
+    @Nullable
+    private UUID growingListFailedFor;
     private final LiveTuneAttempts liveTunes = new LiveTuneAttempts();
     // The channel a switch is on its way to, from the key press until it is opened: its item is
     // read and the old stream's stop awaited, while getCurrentlyPlayingItem() is still the old one
@@ -493,6 +507,11 @@ public class PlaybackController implements PlaybackControllerNotifiable {
 
         playbackRetries++;
         lastPlaybackError = Instant.now().toEpochMilli();
+        if (growingByteRange && getCurrentlyPlayingItem() != null) {
+            // The plugin's list didn't play: this recording's retries take Jellyfin's remux (#253)
+            growingListFailedFor = getCurrentlyPlayingItem().getId();
+            Timber.w("Growing recording list failed in the player, the next try plays Jellyfin's remux");
+        }
         progressSinceError = false;
 
         // Detect the decoder-wedge failure mode: the player is READY with data flowing but makes
@@ -1015,11 +1034,88 @@ public class PlaybackController implements PlaybackControllerNotifiable {
         if (mFragment != null) mFragment.closePlayer();
     }
 
+    /** The source's audio codecs by stream index; a codec Jellyfin can't name is "" (never copied). */
+    private static java.util.Map<Integer, String> growingAudioCodecs(MediaSourceInfo source) {
+        java.util.Map<Integer, String> audioCodecs = new java.util.HashMap<>();
+        if (source.getMediaStreams() != null) {
+            for (org.jellyfin.sdk.model.api.MediaStream stream : source.getMediaStreams()) {
+                if (stream.getType() == MediaStreamType.AUDIO) audioCodecs.put(stream.getIndex(), stream.getCodec() != null ? stream.getCodec() : "");
+            }
+        }
+        return audioCodecs;
+    }
+
+    /** Whether the item's own server (multi-server: not always the session's) is a Jellyfin one. */
+    private boolean itemServerIsJellyfin() {
+        Server server = serverRepository.getValue().getCurrentServer().getValue();
+        UUID itemServerId = mCurrentOptions.getServerId();
+        if (itemServerId != null) {
+            server = null;
+            for (Server stored : serverRepository.getValue().getStoredServers().getValue()) {
+                if (itemServerId.equals(stored.getId())) server = stored;
+            }
+        }
+        return server != null && server.getServerType() != ServerType.EMBY;
+    }
+
+    /** The API client of the item's own server with the person's session on it. */
+    private ApiClient itemApi() {
+        ApiClient itemApi = api.getValue();
+        if (mCurrentOptions.getServerId() != null) {
+            UUID currentUserId = sessionRepository.getValue().getCurrentSession().getValue() != null ?
+                sessionRepository.getValue().getCurrentSession().getValue().getUserId() : null;
+            ApiClient serverApi = currentUserId != null ?
+                apiClientFactory.getValue().getApiClient(mCurrentOptions.getServerId(), currentUserId) :
+                apiClientFactory.getValue().getApiClientForServer(mCurrentOptions.getServerId());
+            if (serverApi != null) {
+                itemApi = serverApi;
+                Timber.d("PlaybackController: Using server-specific API: %s user: %s", mCurrentOptions.getServerId(), currentUserId);
+            }
+        }
+        return itemApi;
+    }
+
+    /**
+     * A recording in progress whose remux would copy every stream: asks the plugin for its list
+     * (#253) and comes back to [startItem] with the answer; false when there is nothing to ask
+     * (not one, not Jellyfin, a track picked, the list failed before), so it plays as it did.
+     */
+    private boolean askGrowingList(BaseItemDto item, long position, StreamInfo response) {
+        growingListAskedFor = response;
+        growingListFound = null;
+        growingListFoundUrl = null;
+        MediaSourceInfo source = response.getMediaSource();
+        if (!GrowingRecordingKt.isGrowingRecordingSource(item.getType(), source) || item.getId() == null) return false;
+        org.jellyfin.sdk.model.api.MediaStream videoStream = JavaCompat.getVideoStream(source);
+        if (!GrowingRecordingKt.growingListUsable(response.getMediaUrl(), videoStream != null ? videoStream.getCodec() : null,
+                growingAudioCodecs(source), source.getDefaultAudioStreamIndex(), mCurrentOptions.getAudioStreamIndex(),
+                !itemServerIsJellyfin(), item.getId().equals(growingListFailedFor))) return false;
+        ApiClient itemApi = itemApi();
+        if (itemApi.getBaseUrl() == null || itemApi.getAccessToken() == null) return false;
+        String listUrl = GrowingRecordingKt.growingListUrl(itemApi.getBaseUrl(), item.getId(), itemApi.getAccessToken());
+        final int ask = ++growingListAsk;
+        final boolean live = GrowingRecordingKt.isLiveEdgeStart(position) || growingStartAtLive;
+        PlaybackControllerHelperKt.findGrowingList(this, listUrl, live, live ? 0 : position, list -> {
+            // Stopped, closed or something else started meanwhile
+            if (ask != growingListAsk || !hasInitializedVideoManager() || !hasFragment()) return null;
+            growingListFound = list;
+            growingListFoundUrl = list != null ? listUrl : null;
+            startItem(item, position, response);
+            return null;
+        });
+        return true;
+    }
+
     private void startItem(BaseItemDto item, long position, StreamInfo response) {
         if (!hasInitializedVideoManager() || !hasFragment()) {
             Timber.w("Error - attempting to play without:%s%s", hasInitializedVideoManager() ? "" : " [videoManager]", hasFragment() ? "" : " [overlay fragment]");
             return;
         }
+
+        // A recording in progress: first ask the plugin for its byte-range list (#253), then come
+        // back here with the answer. Nothing below has run yet, so nothing is undone.
+        growingByteRange = false;
+        if (growingListAskedFor != response && askGrowingList(item, position, response)) return;
 
         Integer preSelectedAudioIndex = mCurrentOptions.getAudioStreamIndex();
         mCurrentOptions.setAudioStreamIndex(null);
@@ -1029,6 +1125,16 @@ public class PlaybackController implements PlaybackControllerNotifiable {
         streamHasPlayed = false;
         growingRecording = GrowingRecordingKt.isGrowingRecordingSource(item.getType(), response.getMediaSource());
         growingFinished = false;
+        long listStartMs = 1;
+        if (growingRecording && growingListAskedFor == response && growingListFound != null && growingListFoundUrl != null) {
+            // The whole recorded part is in the list: it starts where it was asked to, no waits
+            growingByteRange = true;
+            listStartMs = GrowingRecordingKt.growingListStartMs(growingStartAtLive, position, growingListFound.getDurationMs());
+            Timber.i("Growing recording: playing the plugin's list (%d ms of it) from %d ms", growingListFound.getDurationMs(), listStartMs);
+            response.setMediaUrl(growingListFoundUrl);
+            growingStartAtLive = false;
+            mStartPosition = 0;
+        }
         showGrowingWait();
         if (growingRecording) {
             Timber.i("Playing a recording still recording from its start, then %d ms", position);
@@ -1037,29 +1143,13 @@ public class PlaybackController implements PlaybackControllerNotifiable {
             // The remux reads all of the recording fast, not at 10x (#253)
             growingRemux = new GrowingCatchUp(Instant.now().toEpochMilli());
             growingReadsFast = false;
-            if (response.getMediaUrl() != null) {
+            if (!growingByteRange && response.getMediaUrl() != null) {
                 MediaSourceInfo growingSource = response.getMediaSource();
                 org.jellyfin.sdk.model.api.MediaStream videoStream = JavaCompat.getVideoStream(growingSource);
-                java.util.Map<Integer, String> audioCodecs = new java.util.HashMap<>();
-                if (growingSource.getMediaStreams() != null) {
-                    for (org.jellyfin.sdk.model.api.MediaStream stream : growingSource.getMediaStreams()) {
-                        // A codec Jellyfin can't name can't be matched for copy: "" never is
-                        if (stream.getType() == MediaStreamType.AUDIO) audioCodecs.put(stream.getIndex(), stream.getCodec() != null ? stream.getCodec() : "");
-                    }
-                }
-                // The item's own server (multi-server: not always the session's)
-                Server server = serverRepository.getValue().getCurrentServer().getValue();
-                UUID itemServerId = mCurrentOptions.getServerId();
-                if (itemServerId != null) {
-                    server = null;
-                    for (Server stored : serverRepository.getValue().getStoredServers().getValue()) {
-                        if (itemServerId.equals(stored.getId())) server = stored;
-                    }
-                }
                 String url = response.getMediaUrl();
                 String fastUrl = GrowingRecordingKt.growingStreamUrl(url, GrowingRecordingKt.GROWING_LIVE_REMUX_START_MS,
-                        videoStream != null ? videoStream.getCodec() : null, audioCodecs,
-                        growingSource.getDefaultAudioStreamIndex(), server == null || server.getServerType() == ServerType.EMBY);
+                        videoStream != null ? videoStream.getCodec() : null, growingAudioCodecs(growingSource),
+                        growingSource.getDefaultAudioStreamIndex(), !itemServerIsJellyfin());
                 if (fastUrl.equals(url)) {
                     Timber.i("Growing recording: read at the server's own speed (a stream is encoded, or not Jellyfin's HLS remux)");
                 } else {
@@ -1118,20 +1208,10 @@ public class PlaybackController implements PlaybackControllerNotifiable {
 
         if (mVideoManager != null) {
             // Get server-specific API client for subtitle URLs with current user context
-            ApiClient subtitleApi = api.getValue();
-            if (mCurrentOptions.getServerId() != null) {
-                UUID currentUserId = sessionRepository.getValue().getCurrentSession().getValue() != null ? 
-                    sessionRepository.getValue().getCurrentSession().getValue().getUserId() : null;
-                ApiClient serverApi = currentUserId != null ?
-                    apiClientFactory.getValue().getApiClient(mCurrentOptions.getServerId(), currentUserId) :
-                    apiClientFactory.getValue().getApiClientForServer(mCurrentOptions.getServerId());
-                if (serverApi != null) {
-                    subtitleApi = serverApi;
-                    Timber.d("PlaybackController: Using server-specific API for subtitles: %s user: %s", mCurrentOptions.getServerId(), currentUserId);
-                }
-            }
+            ApiClient subtitleApi = itemApi();
+            if (growingByteRange) mVideoManager.setMediaStreamInfo(subtitleApi, response, listStartMs);
             // From its start, or (Watch live) at the live end the player picks by default
-            mVideoManager.setMediaStreamInfo(subtitleApi, response, growingRecording && !growingStartAtLive);
+            else mVideoManager.setMediaStreamInfo(subtitleApi, response, growingRecording && !growingStartAtLive);
         }
         if (isLiveTv) startLiveStallWatch();
         TentacleSubtitlesPlayer.onTentacleSubtitlesStart(this, item);
@@ -1352,6 +1432,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
     }
 
     public void stop() {
+        growingListAsk++;
         refreshCurrentPosition();
         Timber.i("stop called at %s", mCurrentPosition);
         stopReportLoop();

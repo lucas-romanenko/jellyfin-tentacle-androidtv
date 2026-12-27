@@ -82,6 +82,37 @@ class TentacleRepository(
 			.build()
 	}
 
+	// The growing recording's list (#253): the plugin itself waits up to 10 s on a list it is
+	// still opening, so a little longer than that, and no longer: the remux is the fallback.
+	private val growingListClient: OkHttpClient by lazy {
+		httpClient.newBuilder()
+			.connectTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
+			.readTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
+			.callTimeout(14, java.util.concurrent.TimeUnit.SECONDS)
+			.build()
+	}
+
+	/**
+	 * The plugin's byte-range list of a recording in progress at [url] ([growingListUrl], with the
+	 * person's token on the item's own server), or null: 404 (not recording, or a plugin without
+	 * it), any other answer, a body that isn't a list, or no answer at all.
+	 */
+	suspend fun growingList(url: String): org.jellyfin.androidtv.ui.playback.GrowingList? = withContext(Dispatchers.IO) {
+		try {
+			growingListClient.newCall(Request.Builder().url(url).get().build()).execute().use { response ->
+				if (!response.isSuccessful) {
+					Timber.i("Growing recording list: HTTP ${response.code}, playing Jellyfin's remux")
+					return@withContext null
+				}
+				org.jellyfin.androidtv.ui.playback.parseGrowingList(response.body?.string())
+			}
+		} catch (e: Exception) {
+			if (e is kotlinx.coroutines.CancellationException) throw e
+			Timber.w(e, "Growing recording list not reachable, playing Jellyfin's remux")
+			null
+		}
+	}
+
 	/** The server's `detail` for a refused request, else just the status. */
 	private fun errorReason(code: Int, body: String?): String {
 		val detail = runCatching {

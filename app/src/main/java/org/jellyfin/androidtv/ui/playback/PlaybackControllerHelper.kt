@@ -71,6 +71,33 @@ fun PlaybackController.isStillRecording(
 }
 
 /**
+ * The plugin's list of a recording in progress at [url] (#253), asked again each second while a
+ * Watch live or a resume waits for it to catch up ([growingListWaits]); [callback] gets the list
+ * when it has something in it, else null (keep Jellyfin's remux). Runs on the player's screen, so
+ * it ends with it.
+ */
+fun PlaybackController.findGrowingList(
+	url: String,
+	live: Boolean,
+	startMs: Long,
+	callback: (list: GrowingList?) -> Unit,
+) {
+	val tentacle by fragment.inject<TentacleRepository>()
+	val started = System.currentTimeMillis()
+
+	fragment.lifecycleScope.launch {
+		var list = tentacle.growingList(url)
+		while (list != null && growingListWaits(list, live, startMs, System.currentTimeMillis() - started)) {
+			kotlinx.coroutines.delay(1_000)
+			list = tentacle.growingList(url) ?: break
+		}
+		val use = list != null && (list.segments > 0)
+		Timber.i("Growing recording list: %s", list?.let { "${it.segments} segments, caught up ${it.caughtUp}, ended ${it.ended}" } ?: "none")
+		callback(if (use) list else null)
+	}
+}
+
+/**
  * The playlist with the playing channel's current programme taken from [fresh], the channel as the
  * server has it now: a timer just created or cancelled shows on the Record button and decides
  * what its next press does (#123). Anything else playing is left as it is.

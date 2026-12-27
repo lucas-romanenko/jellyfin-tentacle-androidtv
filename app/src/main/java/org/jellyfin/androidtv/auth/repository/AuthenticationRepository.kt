@@ -153,6 +153,7 @@ class AuthenticationRepositoryImpl(
 		} else {
 			Timber.w("Failed to set active session after authenticating")
 			if (!server.versionSupported) emit(ServerVersionNotSupported(server))
+			else if (sessionRepository.unanswered.value != null) emit(ServerUnavailableState)
 			else emit(RequireSignInState)
 		}
 	}.flowOn(Dispatchers.IO)
@@ -163,6 +164,7 @@ class AuthenticationRepositoryImpl(
 		val success = setActiveSession(user, server)
 		if (!success) {
 			if (!server.versionSupported) emit(ServerVersionNotSupported(server))
+			else if (sessionRepository.unanswered.value != null) emit(ServerUnavailableState)
 			else emit(RequireSignInState)
 		} else try {
 			if (server.serverType == ServerType.EMBY) {
@@ -253,6 +255,7 @@ class AuthenticationRepositoryImpl(
 		if (success) emit(AuthenticatedState)
 		else {
 			if (!server.versionSupported) emit(ServerVersionNotSupported(server))
+			else if (sessionRepository.unanswered.value != null) emit(ServerUnavailableState)
 			else emit(RequireSignInState)
 		}
 	}.flowOn(Dispatchers.IO)

@@ -23,6 +23,7 @@ import androidx.leanback.widget.PlaybackTransportRowView;
 import androidx.leanback.widget.RowPresenter;
 
 import org.jellyfin.androidtv.R;
+import org.jellyfin.androidtv.util.TimeUtils;
 import org.jellyfin.androidtv.preference.UserPreferences;
 import org.jellyfin.androidtv.preference.constant.ClockBehavior;
 import org.jellyfin.androidtv.ui.playback.PlaybackController;
@@ -358,8 +359,12 @@ public class CustomPlaybackTransportControlGlue extends PlaybackTransportControl
         if (mEndsText == null || getPlayerAdapter().getDuration() < 1)
             return;
         if (getPlayerAdapter().isGrowingRecording()) {
-            // Still recording: its end isn't known (#239)
-            mEndsText.setText("");
+            // Still recording: its end isn't known (#239). The bar's end is live: say whether
+            // the player is there, or how far behind it (#253)
+            long behind = playbackController.getGrowingBehindLiveMs();
+            mEndsText.setText(behind <= 0
+                    ? getContext().getString(R.string.lbl_growing_live)
+                    : getContext().getString(R.string.lbl_growing_behind_live, TimeUtils.formatMillis(behind)));
             return;
         }
         long msLeft = getPlayerAdapter().getDuration() - getPlayerAdapter().getCurrentPosition();

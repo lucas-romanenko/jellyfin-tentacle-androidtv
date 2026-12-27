@@ -262,3 +262,81 @@ fun growingCopiesEveryStream(url: String, videoCodec: String?, audioCodecs: Map<
 	val audioCodec = audioIndex?.let { audioCodecs[it] } ?: return audioCodecs.isEmpty()
 	return audioCodec.lowercase() in list("AudioCodec")
 }
+
+/*
+ * The plugin's byte-range list of the growing file (#253, server #929): Tentacle's
+ * `GET /Tentacle/Recordings/{id}/growing.m3u8`, an HLS EVENT playlist of ~6 s `#EXT-X-BYTERANGE`
+ * segments of the recording's own .ts (`#EXT-X-DISCONTINUITY` where the provider's clock steps,
+ * `#EXT-X-ENDLIST` once it stopped recording). No remux: the whole recorded part is on the
+ * timeline at once, seeks need no catch-up wait, and Watch live is the player's own live position.
+ * 404 (not recording, or a plugin without it) and anything unreadable keep Jellyfin's remux above.
+ *
+ * The list is the file as it is, every stream as recorded: the app uses it only where Jellyfin's
+ * remux would copy every stream for this TV ([growingCopiesEveryStream]), so the TV plays nothing
+ * it wouldn't play today. A track the person picked that isn't the default keeps the remux (the
+ * list carries all tracks and the player picks its own default).
+ */
+
+/** The plugin's line for a list that holds everything written so far. */
+private const val GROWING_LIST_CAUGHT_UP = "#EXT-X-TENTACLE-CAUGHT-UP"
+
+/**
+ * How long Watch live or a resume waits for a list the plugin is still reading in (it started
+ * mid-recording: a cold 6 GB file took about a minute) before it plays what there is.
+ */
+const val GROWING_LIST_WAIT_MS = 60_000L
+
+/** The player's default position, for Watch live: the live end of the list. */
+const val GROWING_LIST_DEFAULT_POSITION = -1L
+
+/** The list's URL on [baseUrl] (the item's own server) with the person's own token. */
+fun growingListUrl(baseUrl: String, itemId: java.util.UUID, token: String): String =
+	baseUrl.trimEnd('/') + "/Tentacle/Recordings/" + itemId.toString().replace("-", "") +
+		"/growing.m3u8?ApiKey=" + java.net.URLEncoder.encode(token, "UTF-8")
+
+/** What the plugin's list says, or null for a body that isn't one. */
+data class GrowingList(val segments: Int, val caughtUp: Boolean, val ended: Boolean)
+
+fun parseGrowingList(body: String?): GrowingList? {
+	if (body == null || !body.trimStart().startsWith("#EXTM3U")) return null
+	val lines = body.lineSequence().map { it.trim() }.toList()
+	return GrowingList(
+		segments = lines.count { it.startsWith("#EXTINF") },
+		caughtUp = lines.any { it == GROWING_LIST_CAUGHT_UP },
+		ended = lines.any { it == "#EXT-X-ENDLIST" },
+	)
+}
+
+/**
+ * Whether a start (Watch live, a resume at [startMs]) waits for the list to hold everything
+ * written so far: otherwise its end isn't live and a resume may lie past it. From the start never
+ * waits, and nothing waits past [GROWING_LIST_WAIT_MS].
+ */
+fun growingListWaits(list: GrowingList, live: Boolean, startMs: Long, waitedMs: Long): Boolean =
+	(live || startMs > 0) && !list.caughtUp && !list.ended && waitedMs < GROWING_LIST_WAIT_MS
+
+/** Whether to play the list (if the plugin has one) instead of Jellyfin's remux (see above). */
+fun growingListUsable(
+	remuxUrl: String?,
+	videoCodec: String?,
+	audioCodecs: Map<Int, String>,
+	defaultAudioIndex: Int?,
+	pickedAudioIndex: Int?,
+	isEmby: Boolean,
+	failedBefore: Boolean,
+): Boolean {
+	if (remuxUrl == null || isEmby || failedBefore) return false
+	if (pickedAudioIndex != null && pickedAudioIndex != (defaultAudioIndex ?: audioCodecs.keys.minOrNull())) return false
+	return growingCopiesEveryStream(remuxUrl, videoCodec, audioCodecs, defaultAudioIndex)
+}
+
+/**
+ * Where the player starts in the list: Watch live at its default position (the live end), from
+ * the start at 1 ms (0 is "the default position" to Media3, the live end of a live playlist),
+ * a resume at its position.
+ */
+fun growingListStartMs(live: Boolean, positionMs: Long): Long = when {
+	live -> GROWING_LIST_DEFAULT_POSITION
+	positionMs <= 0 -> 1L
+	else -> positionMs
+}

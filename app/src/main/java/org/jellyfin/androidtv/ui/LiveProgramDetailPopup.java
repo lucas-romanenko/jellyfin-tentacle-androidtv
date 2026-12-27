@@ -118,14 +118,28 @@ public class LiveProgramDetailPopup {
                     cancel.setOnClickListener(new View.OnClickListener() {
                         @Override
                         public void onClick(View v) {
-                            LiveProgramDetailPopupHelperKt.cancelTimer(LiveProgramDetailPopup.this, mProgram.getTimerId(), () -> {
-                                selectedGridView.setRecTimer(null);
-                                mProgram = LiveProgramDetailPopupHelperKt.copyWithTimerId(mProgram, null);
-                                selectedGridView.setProgram(mProgram);
-                                dismiss();
-                                Utils.showToast(mContext, R.string.msg_recording_cancelled);
-                                return null;
-                            });
+                            // What is asked about is what is cancelled: the popup may be filled
+                            // again (a refresh) while the question is open
+                            final BaseItemDto asked = mProgram;
+                            // Asked first, as the guide and the details page do: one press of OK
+                            // here used to cancel, and stop a recording in progress (#193).
+                            mQuestion = new AlertDialog.Builder(mContext)
+                                    .setTitle(mContext.getResources().getString(R.string.lbl_cancel_recording))
+                                    .setMessage(mContext.getResources().getString(LiveProgramDetailPopupHelperKt.cancelRecordingQuestion(asked.getStartDate(), LocalDateTime.now())))
+                                    .setNegativeButton(R.string.lbl_keep_it, null)
+                                    .setPositiveButton(R.string.lbl_cancel_recording, new DialogInterface.OnClickListener() {
+                                        @Override
+                                        public void onClick(DialogInterface dialog, int which) {
+                                            LiveProgramDetailPopupHelperKt.cancelTimer(LiveProgramDetailPopup.this, asked.getTimerId(), () -> {
+                                                selectedGridView.setRecTimer(null);
+                                                mProgram = LiveProgramDetailPopupHelperKt.copyWithTimerId(asked, null);
+                                                selectedGridView.setProgram(mProgram);
+                                                dismiss();
+                                                Utils.showToast(mContext, R.string.msg_recording_cancelled);
+                                                return null;
+                                            });
+                                        }
+                                    }).show();
                         }
                     });
                     mDButtonRow.addView(cancel);
@@ -307,7 +321,11 @@ public class LiveProgramDetailPopup {
 
     }
 
+    // The open "Cancel recording?" question, closed with the popup
+    private AlertDialog mQuestion;
+
     public void dismiss() {
+        if (mQuestion != null && mQuestion.isShowing()) mQuestion.dismiss();
         if (mRecordPopup != null && mRecordPopup.isShowing()) mRecordPopup.dismiss();
         if (mPopup != null && mPopup.isShowing()) mPopup.dismiss();
     }

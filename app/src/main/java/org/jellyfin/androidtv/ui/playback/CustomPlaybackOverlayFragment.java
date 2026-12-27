@@ -289,6 +289,7 @@ public class CustomPlaybackOverlayFragment extends Fragment implements LiveTvGui
     public void onDestroyView() {
         super.onDestroyView();
 
+        dismissProgramOptions();
         // A guide page still being built would add its rows to a fragment that is gone (#182)
         if (mDisplayProgramsTask != null) mDisplayProgramsTask.cancel(true);
         mHandler.removeCallbacks(mLivePrewarm);

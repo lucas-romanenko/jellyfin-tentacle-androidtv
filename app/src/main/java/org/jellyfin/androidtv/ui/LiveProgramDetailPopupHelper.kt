@@ -17,6 +17,7 @@ import org.jellyfin.sdk.model.api.SeriesTimerInfoDto
 import org.jellyfin.sdk.model.api.TimerInfoDto
 import org.koin.android.ext.android.inject
 import timber.log.Timber
+import java.time.LocalDateTime
 import java.util.UUID
 
 fun BaseItemDto.copyWithTimerId(
@@ -38,6 +39,14 @@ private fun LiveProgramDetailPopup.showRequestFailure(error: Throwable, @StringR
 	Timber.e(error, "Live TV recording request failed")
 	Toast.makeText(mContext, mContext.getString(message), Toast.LENGTH_LONG).show()
 }
+
+/**
+ * What to ask before one booked programme is cancelled: one that has started is recording, and
+ * Jellyfin's cancel stops that recording (#193).
+ */
+@StringRes
+fun cancelRecordingQuestion(start: LocalDateTime?, now: LocalDateTime): Int =
+	if (start?.isAfter(now) == false) R.string.msg_cancel_recording_in_progress else R.string.msg_cancel_recording
 
 fun LiveProgramDetailPopup.cancelTimer(
 	timerId: String,

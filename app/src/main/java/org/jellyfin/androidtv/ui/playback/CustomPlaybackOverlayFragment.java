@@ -1260,7 +1260,7 @@ public class CustomPlaybackOverlayFragment extends Fragment implements LiveTvGui
                         getContext(),
                         channelId,
                         mCurrentGuideStart.plusMinutes(30l * slot),
-                        mCurrentGuideEnd.plusMinutes(30l * (slot + 1))
+                        mCurrentGuideStart.plusMinutes(30l * (slot + 1))
                 );
                 ProgramGridCell cell = new ProgramGridCell(requireContext(), this, empty, false);
                 cell.setId(currentCellId++);

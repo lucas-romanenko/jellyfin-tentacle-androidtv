@@ -8,6 +8,7 @@ import kotlinx.coroutines.launch
 import org.jellyfin.androidtv.data.syncplay.SyncPlayManager
 import org.jellyfin.androidtv.preference.UserPreferences
 import org.jellyfin.androidtv.ui.navigation.ActivityDestinations
+import org.jellyfin.androidtv.ui.navigation.Destination
 import org.jellyfin.androidtv.ui.navigation.Destinations
 import org.jellyfin.androidtv.ui.navigation.NavigationRepository
 import org.jellyfin.sdk.model.api.BaseItemDto
@@ -27,6 +28,7 @@ class PlaybackLauncher(
 	private val navigationRepository: NavigationRepository,
 	private val userPreferences: UserPreferences,
 	private val syncPlayManager: SyncPlayManager,
+	private val playbackControllerContainer: PlaybackControllerContainer,
 ) : KoinComponent {
 	private val themeMusicPlayer by inject<ThemeMusicPlayer>()
 	private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -61,7 +63,7 @@ class PlaybackLauncher(
 
 		if (isAudio) {
 			mediaManager.playNow(context, items, itemsPosition, shuffle)
-			navigationRepository.navigate(Destinations.nowPlaying)
+			open(Destinations.nowPlaying, false)
 			
 			// Sync with SyncPlay group if in one
 			syncPlayQueueIfNeeded(items, itemsPosition)
@@ -80,14 +82,21 @@ class PlaybackLauncher(
 				context.startActivity(ActivityDestinations.externalPlayer(context, position?.milliseconds ?: Duration.ZERO))
 			} else if (userPreferences[UserPreferences.playbackRewriteVideoEnabled]) {
 				val destination = Destinations.videoPlayerNew(position)
-				navigationRepository.navigate(destination, replace)
+				open(destination, replace)
 			} else {
 				val destination = Destinations.videoPlayer(position)
-				navigationRepository.navigate(destination, replace)
+				open(destination, replace)
 			}
 		}
 	}
 	
+	/** A player still on screen (a "play now" from another device) ends first and gives its place. */
+	private fun open(destination: Destination.Fragment, replace: Boolean) {
+		val player = playbackControllerContainer.playbackController?.fragment
+		if (player == null) navigationRepository.navigate(destination, replace)
+		else player.makeWay { inPlace -> navigationRepository.navigate(destination, inPlace) }
+	}
+
 	private fun syncPlayQueueIfNeeded(items: List<BaseItemDto>, startIndex: Int) {
 		// Only sync if user is in a SyncPlay group
 		val groupInfo = syncPlayManager.state.value.groupInfo

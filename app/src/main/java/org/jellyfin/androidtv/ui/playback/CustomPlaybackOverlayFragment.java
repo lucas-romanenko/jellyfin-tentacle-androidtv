@@ -78,6 +78,7 @@ import org.jellyfin.androidtv.util.TextUtilsKt;
 import org.jellyfin.androidtv.util.TimeUtils;
 import org.jellyfin.androidtv.util.Utils;
 import org.jellyfin.androidtv.util.apiclient.EmptyResponse;
+import org.jellyfin.androidtv.util.apiclient.ReportingHelper;
 import org.jellyfin.androidtv.util.sdk.BaseItemExtensionsKt;
 import org.jellyfin.sdk.model.api.BaseItemDto;
 import org.jellyfin.sdk.model.api.BaseItemKind;
@@ -89,6 +90,8 @@ import java.util.List;
 import java.util.UUID;
 
 import kotlin.Lazy;
+import kotlin.Unit;
+import kotlin.jvm.functions.Function1;
 import timber.log.Timber;
 
 public class CustomPlaybackOverlayFragment extends Fragment implements LiveTvGuide, View.OnKeyListener {
@@ -153,6 +156,7 @@ public class CustomPlaybackOverlayFragment extends Fragment implements LiveTvGui
     private final Lazy<NavigationRepository> navigationRepository = inject(NavigationRepository.class);
     private final Lazy<BackgroundService> backgroundService = inject(BackgroundService.class);
     private final Lazy<ImageHelper> imageHelper = inject(ImageHelper.class);
+    private final Lazy<ReportingHelper> reportingHelper = inject(ReportingHelper.class);
     private final Lazy<org.jellyfin.androidtv.preference.UserPreferences> userPreferences = inject(org.jellyfin.androidtv.preference.UserPreferences.class);
 
     // Trickplay scrub auto-confirm: when the user stops pressing D-pad left/right
@@ -1699,6 +1703,42 @@ public class CustomPlaybackOverlayFragment extends Fragment implements LiveTvGui
         requireActivity().getWindow().setAttributes(params);
         // onStop ends the live playback (and its connection) as the replay opens
         navigationRepository.getValue().navigate(destination, true);
+    }
+
+    /** What opens in this player's place once its stop is handled ({@link #makeWay}). */
+    @Nullable
+    private Function1<Boolean, Unit> mNextPlayer;
+
+    /**
+     * Another title opens while this player is on screen ("play now" from a phone or the web):
+     * stops what plays here, then calls [open] with true, to open the new player in this one's
+     * place. Otherwise onStop's closePlayer() goes back from the new player as soon as it opens,
+     * and the old stream is never stopped (its controller has been replaced by then). The new one
+     * opens once the server has handled the stop, as for a channel switch; asked for again
+     * meanwhile, the newest opens. A player already on its way out gives [open] false.
+     */
+    public void makeWay(@NonNull Function1<Boolean, Unit> open) {
+        if (mNextPlayer != null) {
+            mNextPlayer = open;
+            return;
+        }
+        if (navigating) {
+            open.invoke(false);
+            return;
+        }
+        navigating = true;
+        mNextPlayer = open;
+        // The refresh rate back, as every way out of the player does
+        WindowManager.LayoutParams params = requireActivity().getWindow().getAttributes();
+        params.preferredDisplayModeId = 0;
+        requireActivity().getWindow().setAttributes(params);
+
+        PlaybackController controller = playbackControllerContainer.getValue().getPlaybackController();
+        if (controller != null) controller.stop();
+        reportingHelper.getValue().whenStopReported(this, () -> {
+            if (controller != null) controller.endPlayback();
+            mNextPlayer.invoke(true);
+        });
     }
 
     public void showNextUp(@NonNull UUID id) {

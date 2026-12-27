@@ -26,6 +26,7 @@ import org.jellyfin.androidtv.ui.itemhandling.BaseItemDtoBaseRowItem
 import org.jellyfin.androidtv.ui.itemhandling.ItemLauncher
 import org.jellyfin.androidtv.ui.navigation.NavigationRepository
 import org.jellyfin.androidtv.ui.playback.MediaManager
+import org.jellyfin.androidtv.ui.playback.PlaybackControllerContainer
 import org.jellyfin.androidtv.ui.playback.PlaybackLauncher
 import org.jellyfin.androidtv.ui.playback.ThemeMusicPlayer
 import org.jellyfin.androidtv.util.PlaybackHelper
@@ -134,7 +135,7 @@ class MusicSongLaunchTests : FunSpec({
 					single {
 						// Not in a SyncPlay group
 						val syncPlay = mockk<SyncPlayManager> { every { state } returns MutableStateFlow(SyncPlayState()) }
-						PlaybackLauncher(mediaManager, mockk(relaxed = true), get(), mockk<UserPreferences>(relaxed = true), syncPlay)
+						PlaybackLauncher(mediaManager, mockk(relaxed = true), get(), mockk<UserPreferences>(relaxed = true), syncPlay, PlaybackControllerContainer())
 					}
 				})
 			}

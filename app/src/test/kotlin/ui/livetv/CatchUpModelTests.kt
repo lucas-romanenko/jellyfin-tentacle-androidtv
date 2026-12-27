@@ -73,6 +73,33 @@ class CatchUpModelTests : FunSpec({
 		CatchUpModel.endReason(at(26, 19, 10), start, end, at(27, 9, 0)) shouldBe EndReason.STOPPED
 	}
 
+	test("a replay that stopped early goes on where it was, as long as each read brings it further") {
+		CatchUpModel.goesOn(EndReason.STOPPED, start, start + 40 * 60) shouldBe true
+		CatchUpModel.goesOn(EndReason.STOPPED, start, start + 60) shouldBe true
+		CatchUpModel.goesOn(EndReason.STOPPED, start, start + 59) shouldBe false
+		CatchUpModel.goesOn(EndReason.STOPPED, start, start) shouldBe false
+		CatchUpModel.goesOn(EndReason.FINISHED, start, end - 30) shouldBe false
+		CatchUpModel.goesOn(EndReason.CAUGHT_UP, start, now - 70) shouldBe false
+	}
+
+	test("a provider that cuts every read plays the programme to its end, one that gives nothing stops") {
+		fun play(readS: Long): Pair<EndReason, Int> {
+			val later = at(27, 9, 0)
+			var opened = CatchUpModel.openedAt(start, start, null, later)
+			var reads = 1
+			while (true) {
+				val position = opened + readS
+				val reason = CatchUpModel.endReason(position, start, end, later)
+				if (!CatchUpModel.goesOn(reason, opened, position)) return reason to reads
+				opened = CatchUpModel.openedAt(position, start, null, later)
+				reads++
+			}
+		}
+		play(20 * 60 + 25).first shouldBe EndReason.FINISHED
+		play(90).first shouldBe EndReason.FINISHED
+		play(30) shouldBe (EndReason.STOPPED to 1)
+	}
+
 	test("Start from beginning: a channel that replays, on now, begun over a minute ago") {
 		CatchUpModel.canStartOver(3, start, end, now) shouldBe true
 		CatchUpModel.canStartOver(null, start, end, now) shouldBe false

@@ -298,9 +298,17 @@ class ReplayPlayerFragment : Fragment() {
 
 	private fun onEnded() {
 		val position = currentPosition()
+		val reason = CatchUpModel.endReason(position, start, end, nowS())
+		if (CatchUpModel.goesOn(reason, openedAt, position)) {
+			// The provider dropped the read: on from there. When a recording took the connection
+			// the server refuses the new read and says so (onError).
+			Timber.i("Replay read ended early after ${position - openedAt} s, opening it again there")
+			open(position)
+			return
+		}
 		pausedAt = position
 		releasePlayer()
-		val text = when (CatchUpModel.endReason(position, start, end, nowS())) {
+		val text = when (reason) {
 			CatchUpModel.EndReason.FINISHED -> R.string.replay_finished
 			CatchUpModel.EndReason.CAUGHT_UP -> R.string.replay_caught_up
 			CatchUpModel.EndReason.STOPPED -> R.string.replay_ended

@@ -228,7 +228,9 @@ The code wins where they differ.
   `GET …/CatchUp/{id}/Stream?at=` with its own ExoPlayer, like multi-view. The place shown is
   the read's start (the asked minute, floored and clamped like the server:
   `CatchUpModel.openedAt`) plus the player's position; a seek or a resume after a minute paused
-  is a new read at the new minute. Errors show the server's `detail` (Media3's
+  is a new read at the new minute. A read that ends before the programme does (the provider
+  dropped it) is opened again where it stopped while each read brings the replay a minute
+  further (`CatchUpModel.goesOn`). Errors show the server's `detail` (Media3's
   `InvalidResponseCodeException.responseBody`). The live player's Start from beginning
   (`ui/playback/overlay/ReplayStartOver.kt`, `StartOverAction`) replaces the live player
   (`CustomPlaybackOverlayFragment.startOver`, `navigating` set first so its `onStop` doesn't

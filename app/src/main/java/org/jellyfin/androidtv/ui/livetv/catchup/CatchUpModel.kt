@@ -88,6 +88,14 @@ object CatchUpModel {
 		else -> EndReason.STOPPED
 	}
 
+	/**
+	 * Whether a read that ended for [reason] is opened again where it stopped: only when that is a
+	 * later minute than the one it opened at, so each read brings the replay on and a provider that
+	 * gives nothing more can't keep it asking.
+	 */
+	fun goesOn(reason: EndReason, openedAt: Long, position: Long): Boolean =
+		reason == EndReason.STOPPED && floorMinute(position) > openedAt
+
 	/** "Start from beginning" on what's on now: a replayable channel, and it began over a minute ago. */
 	fun canStartOver(catchUpDays: Int?, start: Long?, end: Long?, now: Long): Boolean =
 		catchUpDays != null && catchUpDays > 0 && start != null && end != null &&

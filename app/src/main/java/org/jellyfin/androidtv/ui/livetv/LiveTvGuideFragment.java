@@ -252,6 +252,12 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
 
         programHScroller.setFocusable(false);
         programHScroller.setFocusableInTouchMode(false);
+        // Moving between channels keeps the time on screen (GuideFocusScroll).
+        programHScroller.setKeepFocusedVisibleShare(0.1f);
+        programHScroller.setBeforeRowChange(down -> {
+            linkToNextRow(down);
+            return kotlin.Unit.INSTANCE;
+        });
 
         mChannels.setFocusable(false);
         mChannelScroller.setFocusable(false);
@@ -1573,6 +1579,27 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
         return new GuideChannelHeader(context, this, channel);
     }
 
+    // The time the person moves up and down at (guideMoveTime)
+    private LocalDateTime mMoveTime;
+
+    /**
+     * Up / Down is about to be pressed on: the focused cell's neighbour is the programme on at the
+     * time being looked at, not at the cell's own start, which a long film may have had hours ago.
+     */
+    private void linkToNextRow(boolean down) {
+        if (!(mSelectedProgramView instanceof ProgramGridCell) || !mSelectedProgramView.isFocused()) return;
+        if (!(mSelectedProgramView.getParent() instanceof LinearLayout) || mProgramHScroller == null) return;
+        ProgramGridCell cell = (ProgramGridCell) mSelectedProgramView;
+        View other = mProgramRows.getChildAt(mProgramRows.indexOfChild((View) cell.getParent()) + (down ? 1 : -1));
+        if (!(other instanceof LinearLayout) || cell.getProgram().getStartDate() == null || cell.getProgram().getEndDate() == null) return;
+        LocalDateTime leftEdge = mCurrentGuideStart.plusMinutes(mProgramHScroller.getScrollX() / guideRowWidthPerMinPx);
+        mMoveTime = GuideFocusScroll.guideMoveTime(mMoveTime, cell.getProgram().getStartDate(), cell.getProgram().getEndDate(), leftEdge);
+        ProgramGridCell next = TvManager.getCellAt((LinearLayout) other, mMoveTime);
+        if (next == null) return;
+        if (down) cell.setNextFocusDownId(next.getId());
+        else cell.setNextFocusUpId(next.getId());
+    }
+
     private LinearLayout getProgramRow(List<BaseItemDto> programs, UUID channelId) {
 
         LinearLayout programRow = new LinearLayout(requireContext());
@@ -1587,7 +1614,7 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
                         getContext(),
                         channelId,
                         mCurrentGuideStart.plusMinutes(30l * slot),
-                        mCurrentGuideEnd.plusMinutes(30l * (slot + 1))
+                        mCurrentGuideStart.plusMinutes(30l * (slot + 1))
                 );
 
                 ProgramGridCell cell = new ProgramGridCell(requireContext(), this, empty, false);

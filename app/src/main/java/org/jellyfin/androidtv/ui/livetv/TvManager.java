@@ -310,13 +310,16 @@ public class TvManager {
     }
 
     private static ProgramGridCell getOtherCell(LinearLayout otherRow, ProgramGridCell cell) {
-        // find first cell in other row where our left edge is within its body (will be first one who's right edge is greater than our left)
-        for (int otherRowNdx = 0; otherRowNdx < otherRow.getChildCount(); otherRowNdx++) {
-            ProgramGridCell otherCell = (ProgramGridCell) otherRow.getChildAt(otherRowNdx);
-            if (otherCell.getProgram().getEndDate() != null && cell.getProgram().getStartDate() != null &&
-                    otherCell.getProgram().getEndDate().isAfter(cell.getProgram().getStartDate())) {
-                return otherCell;
-            }
+        LocalDateTime start = cell.getProgram().getStartDate();
+        return start != null ? getCellAt(otherRow, start) : null;
+    }
+
+    /** The cell of [row] that is on at [time]: the first one ending after it. */
+    public static ProgramGridCell getCellAt(LinearLayout row, LocalDateTime time) {
+        for (int i = 0; i < row.getChildCount(); i++) {
+            if (!(row.getChildAt(i) instanceof ProgramGridCell)) continue;
+            ProgramGridCell cell = (ProgramGridCell) row.getChildAt(i);
+            if (cell.getProgram().getEndDate() != null && cell.getProgram().getEndDate().isAfter(time)) return cell;
         }
         return null;
     }

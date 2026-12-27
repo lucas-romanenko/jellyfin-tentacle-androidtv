@@ -1304,9 +1304,9 @@ public class CustomPlaybackOverlayFragment extends Fragment implements LiveTvGui
                 program.setId(currentCellId++);
                 program.setLayoutParams(new ViewGroup.LayoutParams(duration.intValue() * guideRowWidthPerMinPx, guideRowHeightPx));
 
-                if (start == getCurrentLocalStartDate())
+                if (start.equals(getCurrentLocalStartDate()))
                     program.setFirst();
-                if (end == getCurrentLocalEndDate())
+                if (end.equals(getCurrentLocalEndDate()))
                     program.setLast();
 
                 programRow.addView(program);

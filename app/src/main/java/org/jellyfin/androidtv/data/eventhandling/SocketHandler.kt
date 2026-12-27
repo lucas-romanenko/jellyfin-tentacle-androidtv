@@ -516,7 +516,8 @@ class SocketHandler(
 		when (itemKind) {
 			BaseItemKind.USER_VIEW,
 			BaseItemKind.COLLECTION_FOLDER -> {
-				val item by api.userLibraryApi.getItem(itemId = itemId)
+				val item = readRemoteItem(itemId) { api.userLibraryApi.getItem(itemId = itemId).content }
+					?: return@withContext
 				itemLauncher.launchUserView(item)
 			}
 
@@ -544,6 +545,19 @@ class SocketHandler(
 		val data = message.data ?: return
 		syncPlayManager.onGroupUpdate(data)
 	}
+}
+
+/**
+ * What another device asked to show, read off the main thread: the SDK reads the answer on the
+ * thread it is called from, and Android closes the app when that is the main one and the answer
+ * isn't all there yet. Null when it couldn't be read (the server is away, the item is gone): nothing
+ * opens then, and the app goes on listening.
+ */
+internal suspend fun <T : Any> readRemoteItem(itemId: UUID, read: suspend () -> T): T? = try {
+	withContext(Dispatchers.IO) { read() }
+} catch (e: ApiClientException) {
+	Timber.w(e, "Not launching $itemId: it couldn't be read")
+	null
 }
 
 /**

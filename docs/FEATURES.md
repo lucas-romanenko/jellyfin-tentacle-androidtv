@@ -48,6 +48,7 @@ of the version that removed the options.
   A date is offered only when it has real guide data (at least a quarter of the busiest day
   before it), so one event listing a week ahead adds no empty days.
   Up and Down keep the time on screen, also over a long film or a channel without guide data.
+  Every channel that is not a favourite keeps its place, watched or not.
 - Live TV multi-view (try-out): Multi-view in the guide, tick 2-4 channels, Start. One
   picture from Tentacle; the highlighted tile is heard, OK = full screen, Back = the grid.
   No screensaver while it plays, like the normal player.

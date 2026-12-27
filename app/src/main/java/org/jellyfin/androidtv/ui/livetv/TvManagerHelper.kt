@@ -62,8 +62,26 @@ fun loadLiveTvChannels(fragment: Fragment, callback: (channels: Collection<BaseI
 /** Every channel this person can see, in the guide's order (the All view; one request). */
 suspend fun fetchAllGuideChannels(api: ApiClient, liveTvPreferences: LiveTvPreferences): List<BaseItemDto> =
 	fetchGuideChannelPage(api, liveTvPreferences, startIndex = null, limit = null).channels
+		.let { if (liveTvPreferences[LiveTvPreferences.favsAtTop]) favoritesFirst(it) else it }
 
-/** One page of the All view's channels, in the same order as [fetchAllGuideChannels], and how many there are in all. */
+/**
+ * The favourites first, everything else in the order it came. Not Jellyfin's `enableFavoriteSorting`:
+ * that puts every channel with a play state above the ones without, so a channel somebody watched, or
+ * only rested on while the guide's preview ran, left its place in the list for good.
+ */
+fun favoritesFirst(channels: List<BaseItemDto>): List<BaseItemDto> =
+	channels.partition { it.userData?.isFavorite == true }.let { (favorites, others) -> favorites + others }
+
+/**
+ * The first [pageSize] rows of [favoritesFirst] from the [favorites] and the first channels of the
+ * plain list ([firstChannels]), without waiting for the whole list.
+ */
+fun firstGuideRows(favorites: List<BaseItemDto>, firstChannels: List<BaseItemDto>, pageSize: Int): List<BaseItemDto> {
+	val favoriteIds = favorites.mapTo(HashSet()) { it.id }
+	return (favorites + firstChannels.filterNot { it.id in favoriteIds }).take(pageSize)
+}
+
+/** One page of the All view's channels in the guide's order (favourites not moved up), and how many there are in all. */
 class GuideChannelPage(val channels: List<BaseItemDto>, val total: Int?)
 
 suspend fun fetchGuideChannelPage(
@@ -71,14 +89,15 @@ suspend fun fetchGuideChannelPage(
 	liveTvPreferences: LiveTvPreferences,
 	startIndex: Int?,
 	limit: Int?,
+	favoritesOnly: Boolean = false,
 ): GuideChannelPage {
 	val sortDatePlayed = liveTvPreferences[LiveTvPreferences.channelOrder] == ItemSortBy.DATE_PLAYED.serialName
 	return withContext(Dispatchers.IO) {
 		val result = api.liveTvApi.getLiveTvChannels(
 			startIndex = startIndex,
 			limit = limit,
+			isFavorite = if (favoritesOnly) true else null,
 			addCurrentProgram = true,
-			enableFavoriteSorting = liveTvPreferences[LiveTvPreferences.favsAtTop],
 			sortBy = if (sortDatePlayed) setOf(ItemSortBy.DATE_PLAYED) else setOf(ItemSortBy.SORT_NAME),
 			sortOrder = if (sortDatePlayed) SortOrder.DESCENDING else SortOrder.ASCENDING,
 		).content
@@ -86,20 +105,9 @@ suspend fun fetchGuideChannelPage(
 	}
 }
 
-/** How many favourite channels this person has (one cheap count, not the list). */
-suspend fun fetchFavoriteChannelCount(api: ApiClient): Int? = withContext(Dispatchers.IO) {
-	api.liveTvApi.getLiveTvChannels(
-		isFavorite = true,
-		limit = 1,
-		addCurrentProgram = false,
-		enableImages = false,
-		enableUserData = false,
-	).content.totalRecordCount
-}
-
 /**
  * The All view's first screen: its first [pageSize] channels, how many channels there are and how
- * many are favourites (three small requests at once), so the guide shows before the whole list
+ * many are favourites (two small requests at once), so the guide shows before the whole list
  * (1,700 channels, a megabyte to read on a TV) has come. Null when it failed.
  */
 fun loadFirstGuidePage(
@@ -111,9 +119,12 @@ fun loadFirstGuidePage(
 	val api by fragment.inject<ApiClient>()
 
 	fragment.lifecycleScope.launch {
-		val counts = async { runCatching { fetchFavoriteChannelCount(api) }.getOrNullUnlessCancelled() }
+		val favorites = async {
+			runCatching { fetchGuideChannelPage(api, liveTvPreferences, startIndex = null, limit = null, favoritesOnly = true) }.getOrNullUnlessCancelled()
+		}
 		val page = runCatching { fetchGuideChannelPage(api, liveTvPreferences, startIndex = 0, limit = pageSize) }.getOrNullUnlessCancelled()
-		callback(page?.channels, page?.total, counts.await())
+		val top = favorites.await()?.takeIf { liveTvPreferences[LiveTvPreferences.favsAtTop] }?.channels.orEmpty()
+		callback(page?.let { firstGuideRows(top, it.channels, pageSize) }, page?.total, favorites.await()?.total)
 	}
 }
 

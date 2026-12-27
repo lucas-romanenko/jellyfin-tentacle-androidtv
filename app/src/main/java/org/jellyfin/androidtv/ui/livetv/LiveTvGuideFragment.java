@@ -615,12 +615,19 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
         return false;
     }
 
+    // The cell Left or Right was pressed on with nothing further along its row
+    private View mRowEndPressedOn;
+
     private boolean onKeyDown(int keyCode, KeyEvent event) {
         switch (keyCode){
             case KeyEvent.KEYCODE_ENTER:
             case KeyEvent.KEYCODE_DPAD_CENTER:
                 event.startTracking();
                 return true;
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+                // Only a press the row had no use for gets here: its end is reached
+                mRowEndPressedOn = mSelectedProgramView;
         }
         return false;
     }
@@ -694,6 +701,7 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
             case KeyEvent.KEYCODE_DPAD_RIGHT:
                 if (requireActivity().getCurrentFocus() instanceof ProgramGridCell
                         && mSelectedProgramView != null
+                        && mSelectedProgramView == mRowEndPressedOn
                         && ((ProgramGridCell)mSelectedProgramView).isLast()
                         && GuideModel.hasGuideDataAfter(mCurrentGuideEnd, mFurthestEnd)) {
                     requestGuidePage(mCurrentGuideEnd);
@@ -702,6 +710,7 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
             case KeyEvent.KEYCODE_DPAD_LEFT:
                 if (requireActivity().getCurrentFocus() instanceof ProgramGridCell
                         && mSelectedProgramView != null
+                        && mSelectedProgramView == mRowEndPressedOn
                         && ((ProgramGridCell)mSelectedProgramView).isFirst()
                         && mSelectedProgram.getStartDate().isAfter(LocalDateTime.now())) {
                     focusAtEnd = true;
@@ -1656,7 +1665,7 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
                 ProgramGridCell cell = new ProgramGridCell(requireContext(), this, empty, false);
                 cell.setId(currentCellId++);
                 cell.setLayoutParams(new ViewGroup.LayoutParams(((Long) ((start.toInstant(ZoneOffset.UTC).toEpochMilli() - prevEnd.toInstant(ZoneOffset.UTC).toEpochMilli()) / 60000)).intValue() * guideRowWidthPerMinPx, guideRowHeightPx));
-                if (prevEnd == mCurrentGuideStart) {
+                if (prevEnd.equals(mCurrentGuideStart)) {
                     cell.setFirst();
                 }
                 programRow.addView(cell);
@@ -1669,10 +1678,10 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
                 ProgramGridCell program = new ProgramGridCell(requireContext(), this, item, false);
                 program.setId(currentCellId++);
                 program.setLayoutParams(new ViewGroup.LayoutParams(duration.intValue() * guideRowWidthPerMinPx, guideRowHeightPx));
-                if (start == mCurrentGuideStart) {
+                if (start.equals(mCurrentGuideStart)) {
                     program.setFirst();
                 }
-                if (end == mCurrentGuideEnd) {
+                if (end.equals(mCurrentGuideEnd)) {
                     program.setLast();
                 }
 
@@ -1693,6 +1702,7 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
             ProgramGridCell cell = new ProgramGridCell(requireContext(), this, empty, false);
             cell.setId(currentCellId++);
             cell.setLayoutParams(new ViewGroup.LayoutParams(((Long)((mCurrentGuideEnd.toInstant(ZoneOffset.UTC).toEpochMilli() - prevEnd.toInstant(ZoneOffset.UTC).toEpochMilli()) / 60000)).intValue() * guideRowWidthPerMinPx, guideRowHeightPx));
+            cell.setLast();
             programRow.addView(cell);
         }
 

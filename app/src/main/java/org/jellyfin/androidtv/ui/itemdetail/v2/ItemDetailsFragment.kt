@@ -2710,13 +2710,23 @@ internal fun playEpisode(item: BaseItemDto, uiState: ItemDetailsUiState): BaseIt
 
 /**
  * The episode a series continues with: the half-watched one when nothing was finished after it,
- * else the series' [nextUp].
+ * else the series' [nextUp]. Marking earlier episodes as watched counts as finishing them now, so
+ * a [nextUp] before the half-watched one doesn't take its place. Neither does none at all.
  */
 internal fun episodeToContinue(halfWatched: BaseItemDto?, finished: BaseItemDto?, nextUp: BaseItemDto?): BaseItemDto? {
 	if (halfWatched == null || finished == null) return halfWatched ?: nextUp
+	if (nextUp == null || nextUp.isBefore(halfWatched)) return halfWatched
 	val watchedAt = halfWatched.userData?.lastPlayedDate ?: return nextUp
 	val finishedAt = finished.userData?.lastPlayedDate ?: return nextUp
 	return if (watchedAt > finishedAt) halfWatched else nextUp
+}
+
+/** Whether this episode comes before [other] in the series. False when a number is missing. */
+private fun BaseItemDto.isBefore(other: BaseItemDto): Boolean {
+	val season = parentIndexNumber ?: return false
+	val otherSeason = other.parentIndexNumber ?: return false
+	if (season != otherSeason) return season < otherSeason
+	return (indexNumber ?: return false) < (other.indexNumber ?: return false)
 }
 
 /** Where an item resumes: its saved position minus the preroll, never below 0. */

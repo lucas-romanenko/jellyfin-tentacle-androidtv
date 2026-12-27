@@ -968,7 +968,7 @@ class ItemDetailsFragment : Fragment() {
 								},
 							horizontalArrangement = Arrangement.Center,
 						) {
-							ActionButtonsRow(item, uiState, playButtonFocusRequester, tentacleCanDelete, tentacleTmdbId, tentacleInSonarr, tentacleCanReportWrong, tentacleReplaceTarget)
+							ActionButtonsRow(item, uiState, playButtonFocusRequester, tentacleCanDelete, tentacleTmdbId, tentacleInSonarr, tentacleCanReportWrong, tentacleReplaceTarget, tentacleBetterCopy) { tentacleBetterCopy = null }
 						}
 					}
 				}
@@ -1287,6 +1287,8 @@ class ItemDetailsFragment : Fragment() {
 		tentacleInSonarr: Boolean = false,
 		tentacleCanReportWrong: Boolean = false,
 		tentacleReplaceTarget: Pair<String, Int>? = null,
+		tentacleBetterCopy: DiscoverDetail? = null,
+		onBetterCopyDone: () -> Unit = {},
 	) {
 		val hasPlaybackPosition = item.canResume
 		val mediaSources = item.mediaSources
@@ -1461,7 +1463,7 @@ class ItemDetailsFragment : Fragment() {
 					DetailActionButton(
 						label = "Better copy",
 						icon = ImageVector.vectorResource(R.drawable.ic_get_app),
-						onClick = { showBetterCopy(item, detail) { tentacleBetterCopy = null } },
+						onClick = { showBetterCopy(item, detail, onBetterCopyDone) },
 					)
 				}
 

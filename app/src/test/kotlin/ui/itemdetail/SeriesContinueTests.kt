@@ -28,12 +28,14 @@ import java.util.UUID
 class SeriesContinueTests : FunSpec({
 	val evening = LocalDateTime.of(2026, 1, 10, 21, 0)
 
-	fun episode(name: String, minutes: Long = 0, played: Boolean = false, at: LocalDateTime? = null): BaseItemDto {
+	fun episode(name: String, minutes: Long = 0, played: Boolean = false, at: LocalDateTime? = null, numbered: Boolean = true): BaseItemDto {
 		val id = UUID.randomUUID()
 		return BaseItemDto(
 			id = id,
 			name = name,
 			type = BaseItemKind.EPISODE,
+			parentIndexNumber = name.substringAfter('S').substringBefore('E').toInt().takeIf { numbered },
+			indexNumber = name.substringAfter('E').toInt().takeIf { numbered },
 			userData = UserItemDataDto(
 				playbackPositionTicks = minutes * 60 * 10_000_000,
 				playCount = 1,
@@ -89,6 +91,35 @@ class SeriesContinueTests : FunSpec({
 			finished = episode("S2E8", played = true, at = evening),
 			nextUp = episode("S2E9"),
 		)?.name shouldBe "S2E9"
+	}
+
+	test("the same without season and episode numbers") {
+		pick(
+			halfWatched = episode("S1E2", minutes = 2, at = evening.minusDays(9), numbered = false),
+			finished = episode("S2E8", played = true, at = evening, numbered = false),
+			nextUp = episode("S2E9", numbered = false),
+		)?.name shouldBe "S2E9"
+	}
+
+	test("earlier episodes marked as watched by hand: still in the half-watched one") {
+		pick(
+			halfWatched = episode("S2E3", minutes = 20, at = evening.minusDays(1)),
+			finished = episode("S1E9", played = true, at = evening),
+			nextUp = episode("S2E1"),
+		)?.name shouldBe "S2E3"
+		pick(
+			halfWatched = episode("S2E3", minutes = 20, at = evening.minusDays(1)),
+			finished = episode("S2E1", played = true, at = evening),
+			nextUp = episode("S2E2"),
+		)?.name shouldBe "S2E3"
+	}
+
+	test("everything else finished: the half-watched one, not the first episode again") {
+		pick(
+			halfWatched = episode("S1E9", minutes = 9, at = evening.minusDays(1)),
+			finished = episode("S2E8", played = true, at = evening),
+			nextUp = null,
+		)?.name shouldBe "S1E9"
 	}
 
 	test("nothing half-watched: Next Up, without asking for the finished episodes") {

@@ -111,6 +111,12 @@ class ReplayPlayerFragment : Fragment() {
 		private const val OVERLAY_MS = 5_000L
 		private const val PAUSE_REOPEN_MS = 60_000L
 		private const val BUSY_RETRY_MS = 3_000L
+
+		/** How often a busy answer (503) is asked again, while the provider gives a connection back. */
+		private const val BUSY_RETRIES = 3
+
+		/** As the repository's replay start: a new read waits for the provider's first answer too. */
+		private const val READ_TIMEOUT_MS = 30_000
 	}
 
 	private val repository: CatchUpRepository by inject()
@@ -134,7 +140,7 @@ class ReplayPlayerFragment : Fragment() {
 	// Where the open read started (epoch s); the replay's place is this plus the player's position
 	private var openedAt = 0L
 	private var played = false
-	private var busyRetried = false
+	private var busyRetries = 0
 	private var errorRetried = false
 	private var starting: Job? = null
 	private var ticker: Job? = null
@@ -238,8 +244,8 @@ class ReplayPlayerFragment : Fragment() {
 		starting = lifecycleScope.launch {
 			var answer = repository.start(channelId, start, end, title)
 			// Straight from the channel live: its connection may take a moment to go back
-			if (answer.status == 503 && !busyRetried) {
-				busyRetried = true
+			while (answer.status == 503 && busyRetries < BUSY_RETRIES) {
+				busyRetries++
 				delay(BUSY_RETRY_MS)
 				answer = repository.start(channelId, start, end, title)
 			}
@@ -267,12 +273,16 @@ class ReplayPlayerFragment : Fragment() {
 		played = false
 		show(loading = true, message = null)
 		val exo = ExoPlayer.Builder(requireContext())
-			.setMediaSourceFactory(DefaultMediaSourceFactory(DefaultHttpDataSource.Factory(), DefaultExtractorsFactory()))
+			.setMediaSourceFactory(DefaultMediaSourceFactory(
+				DefaultHttpDataSource.Factory().setConnectTimeoutMs(READ_TIMEOUT_MS).setReadTimeoutMs(READ_TIMEOUT_MS),
+				DefaultExtractorsFactory(),
+			))
 			.build()
 		exo.addListener(object : Player.Listener {
 			override fun onPlaybackStateChanged(state: Int) {
 				if (state == Player.STATE_READY) {
 					played = true
+					busyRetries = 0
 					errorRetried = false
 					show(loading = false)
 				}
@@ -323,8 +333,8 @@ class ReplayPlayerFragment : Fragment() {
 		val position = if (played) currentPosition() else openedAt
 		releasePlayer()
 		if (http != null) {
-			if (http.responseCode == 503 && !busyRetried) {
-				busyRetried = true
+			if (http.responseCode == 503 && busyRetries < BUSY_RETRIES) {
+				busyRetries++
 				retryAt(position)
 				return
 			}

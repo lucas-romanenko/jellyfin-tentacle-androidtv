@@ -57,6 +57,9 @@ interface SessionRepository {
 
 	suspend fun restoreSession(destroyOnly: Boolean)
 	suspend fun switchCurrentSession(serverId: UUID, userId: UUID): Boolean
+
+	/** Signs [session] in again, only if it is still the unanswered one and nobody signed in meanwhile. */
+	suspend fun signInAgain(session: Session): Boolean
 	fun destroyCurrentSession()
 }
 
@@ -65,13 +68,13 @@ interface SessionRepository {
  * its network or VPN is, and that is no reason to ask who is watching.
  * Nothing is tried while [allowed] is false (someone is typing a password or a PIN).
  */
-suspend fun SessionRepository.retryUnanswered(waitMs: Long = 3_000, allowed: () -> Boolean) {
+suspend fun SessionRepository.retryUnanswered(waitMs: Long = 3_000, allowed: (Session) -> Boolean) {
 	while (true) {
 		val session = unanswered.filterNotNull().first()
 		delay(waitMs)
-		if (state.value != SessionRepositoryState.READY || unanswered.value != session || !allowed()) continue
+		if (state.value != SessionRepositoryState.READY || unanswered.value != session || !allowed(session)) continue
 		// Not cancellable: half a switch would leave the state at SWITCHING_SESSION
-		withContext(NonCancellable) { switchCurrentSession(session.serverId, session.userId) }
+		withContext(NonCancellable) { signInAgain(session) }
 	}
 }
 
@@ -123,7 +126,16 @@ class SessionRepositoryImpl(
 		}
 	}
 
-	override suspend fun switchCurrentSession(serverId: UUID, userId: UUID): Boolean {
+	// One switch at a time: a card tap and the background retry must not overlap
+	override suspend fun switchCurrentSession(serverId: UUID, userId: UUID): Boolean =
+		currentSessionMutex.withLock { switchLocked(serverId, userId) }
+
+	override suspend fun signInAgain(session: Session): Boolean = currentSessionMutex.withLock {
+		if (_unanswered.value != session || currentSession.value != null) return@withLock false
+		switchLocked(session.serverId, session.userId)
+	}
+
+	private suspend fun switchLocked(serverId: UUID, userId: UUID): Boolean {
 		// No change in user - don't switch
 		if (currentSession.value?.userId == userId) {
 			Timber.d("Current session user is the same as the requested user")

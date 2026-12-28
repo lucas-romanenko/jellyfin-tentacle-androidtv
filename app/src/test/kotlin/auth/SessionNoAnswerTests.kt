@@ -158,4 +158,29 @@ class SessionNoAnswerTests : FunSpec({
 			repository.unanswered.value shouldBe null
 		}
 	}
+	test("a retry does nothing once someone signed in meanwhile") {
+		Fake(null).use { server ->
+			val repository = repository(server.url)
+			repository.signIn()
+			server.status = 200
+			repository.signIn() shouldBe true
+			val before = server.asked.get()
+			repository.signInAgain(session) shouldBe false
+			server.asked.get() shouldBe before
+		}
+	}
+
+	test("the retry asks with the unanswered sign-in, so another server's list can refuse it") {
+		Fake(null).use { server ->
+			val repository = repository(server.url)
+			repository.signIn()
+			val before = server.asked.get()
+			val asked = mutableListOf<Session>()
+			val retries = launch { repository.retryUnanswered(waitMs = 10) { asked += it; false } }
+			delay(100)
+			retries.cancel()
+			asked.first() shouldBe session
+			server.asked.get() shouldBe before
+		}
+	}
 })

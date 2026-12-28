@@ -36,30 +36,35 @@ class CatchUpRepository(
 	@Volatile
 	private var channels: Map<String, Int> = emptyMap()
 
-	/** Whether the server answered once this session (else the live player asks itself). */
+	/** Whose channels [channels] are: another profile or server signed in since means none known. */
 	@Volatile
-	var known: Boolean = false
-		private set
+	private var owner: UUID? = null
+
+	private val current get() = channels.takeIf { owner != null && owner == userRepository.currentUser.value?.id } ?: emptyMap()
+
+	/** Whether the server answered once for the person signed in (else the live player asks itself). */
+	val known: Boolean get() = owner != null && owner == userRepository.currentUser.value?.id
 
 	/** How many days [channelId] can replay, or null when it can't (or nobody asked yet). */
-	fun daysFor(channelId: UUID?): Int? = channelId?.let { channels[catchUpKey(it.toString())] }
+	fun daysFor(channelId: UUID?): Int? = channelId?.let { current[catchUpKey(it.toString())] }
 
-	fun daysFor(channelId: String?): Int? = channelId?.let { channels[catchUpKey(it)] }
+	fun daysFor(channelId: String?): Int? = channelId?.let { current[catchUpKey(it)] }
 
 	/** Asks again which of this person's channels can replay. False: no answer (the last one stays). */
 	suspend fun refreshChannels(): Boolean = withContext(Dispatchers.IO) {
+		val asker = userRepository.currentUser.value?.id
 		try {
 			call(Request.Builder().url(url("/TentacleDiscover/CatchUp/Channels")).get().build()) { code, body ->
 				when (code) {
 					200 -> {
 						channels = catchUpChannelMap(multiViewJson.decodeFromString<CatchUpChannels>(body))
-						known = true
+						owner = asker
 						true
 					}
 					// An older plugin without replays: none
 					404 -> {
 						channels = emptyMap()
-						known = true
+						owner = asker
 						true
 					}
 					else -> false

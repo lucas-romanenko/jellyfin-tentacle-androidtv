@@ -130,8 +130,10 @@ class StartupActivity : FragmentActivity() {
 		// user selection, not while a password, a PIN or another server is being entered.
 		lifecycleScope.launch {
 			lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-				sessionRepository.retryUnanswered {
-					hasWindowFocus() && supportFragmentManager.findFragmentById(R.id.content_view) is ServerFragment
+				sessionRepository.retryUnanswered { session ->
+					// Only from the user list of the server that didn't answer, not another one's
+					val shown = supportFragmentManager.findFragmentById(R.id.content_view) as? ServerFragment
+					hasWindowFocus() && shown?.shownServerId == session.serverId
 				}
 			}
 		}

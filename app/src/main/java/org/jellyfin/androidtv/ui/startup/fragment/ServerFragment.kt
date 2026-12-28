@@ -63,6 +63,9 @@ class ServerFragment : Fragment() {
 
 	private val serverIdArgument get() = arguments?.getString(ARG_SERVER_ID)?.ifBlank { null }?.toUUIDOrNull()
 
+	/** The server whose users are on screen. */
+	val shownServerId get() = serverIdArgument
+
 	override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
 		val server = serverIdArgument?.let(startupViewModel::getServer)
 
@@ -226,7 +229,7 @@ class ServerFragment : Fragment() {
 			navigateFragment<SelectServerFragment>(keepToolbar = true)
 		}
 
-		if (sessionRepository.unanswered.value != null) {
+		if (sessionRepository.unanswered.value?.serverId == server.id) {
 			binding.notification.isVisible = true
 			binding.notification.text = getString(R.string.msg_server_not_answering_waiting)
 		} else if (!server.versionSupported) {

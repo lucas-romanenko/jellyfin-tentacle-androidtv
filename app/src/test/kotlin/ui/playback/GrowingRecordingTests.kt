@@ -205,4 +205,15 @@ class GrowingRecordingTests : FunSpec({
 		val bad = "https://jf.example/videos/abc/master.m3u8?VideoCodec=h264&AudioCodec=aac&TranscodeReasons=%E0%A4%A"
 		url(bad, 60_000) shouldBe bad
 	}
+	test("next to the bar: Live at the live end, else how far behind it (#253)") {
+		// Media3's live position for the list (three segment durations back) counts as live
+		growingBehindLiveMs(positionMs = 1_191_000, writtenMs = 1_200_000, liveEdgeMs = 1_191_000) shouldBe 0
+		// A few seconds either side of it is still live
+		growingBehindLiveMs(positionMs = 1_170_000, writtenMs = 1_200_000, liveEdgeMs = 1_191_000) shouldBe 0
+		growingBehindLiveMs(positionMs = 1_000_000, writtenMs = 1_200_000, liveEdgeMs = 1_191_000) shouldBe 191_000
+		// Live edge unknown: from what's written, less the edge margin
+		growingBehindLiveMs(positionMs = 600_000, writtenMs = 1_200_000, liveEdgeMs = -1) shouldBe 590_000
+		// Nothing written yet: nothing to say
+		growingBehindLiveMs(positionMs = 0, writtenMs = 0, liveEdgeMs = -1) shouldBe 0
+	}
 })

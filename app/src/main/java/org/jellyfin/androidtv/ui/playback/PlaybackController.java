@@ -2223,6 +2223,12 @@ public class PlaybackController implements PlaybackControllerNotifiable {
             mFragment.setCurrentTime(mCurrentPosition);
     }
 
+    /** A recording still recording: how far behind live the player is (ms), 0 at live (#253). */
+    public long getGrowingBehindLiveMs() {
+        if (!growingRecording || !hasInitializedVideoManager()) return 0;
+        return GrowingRecordingKt.growingBehindLiveMs(mVideoManager.getCurrentPosition(), mVideoManager.getDuration(), mVideoManager.getLiveEdgePosition());
+    }
+
     public long getDuration() {
         long duration = 0;
 

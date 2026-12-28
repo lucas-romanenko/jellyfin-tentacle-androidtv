@@ -262,3 +262,19 @@ fun growingCopiesEveryStream(url: String, videoCodec: String?, audioCodecs: Map<
 	val audioCodec = audioIndex?.let { audioCodecs[it] } ?: return audioCodecs.isEmpty()
 	return audioCodec.lowercase() in list("AudioCodec")
 }
+
+/** How close to the live end still counts as live (a few segments, a reload). */
+private const val GROWING_LIVE_TOLERANCE_MS = 30_000L
+
+/**
+ * How far (ms) the player is behind live in a recording still recording, shown next to the bar
+ * as "12:34 behind live", or 0 for "Live" (#253). Live is the player's own live position for the
+ * list ([liveEdgeMs]) or, unknown, what's written less [GROWING_EDGE_MARGIN_MS], where Jump to
+ * live lands ([growingSeekTarget]). Nothing written yet: 0.
+ */
+fun growingBehindLiveMs(positionMs: Long, writtenMs: Long, liveEdgeMs: Long): Long {
+	if (writtenMs <= 0) return 0
+	val live = if (liveEdgeMs > 0) liveEdgeMs else (writtenMs - GROWING_EDGE_MARGIN_MS).coerceAtLeast(0)
+	val behind = live - positionMs
+	return if (behind < GROWING_LIVE_TOLERANCE_MS) 0 else behind
+}

@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jellyfin.androidtv.data.repository.ItemRepository
@@ -19,6 +20,7 @@ import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.ItemFilter
 import org.jellyfin.sdk.model.api.ItemSortBy
 import org.jellyfin.sdk.model.api.SortOrder
+import org.jellyfin.sdk.model.api.request.GetItemsRequest
 import timber.log.Timber
 import java.util.UUID
 
@@ -29,6 +31,32 @@ data class MusicBrowseUiState(
 	val lastPlayed: List<BaseItemDto> = emptyList(),
 	val favoriteAlbums: List<BaseItemDto> = emptyList(),
 	val playlists: List<BaseItemDto> = emptyList(),
+)
+
+private fun MusicBrowseUiState.hasRows() =
+	latestAudio.isNotEmpty() || lastPlayed.isNotEmpty() || favoriteAlbums.isNotEmpty() || playlists.isNotEmpty()
+
+/**
+ * Applies one row's result. The page shows as soon as any row has items, so one slow row can't
+ * hold the others behind the spinner (#315); with no items anywhere it waits for every row.
+ */
+internal fun MusicBrowseUiState.withRow(change: MusicBrowseUiState.() -> MusicBrowseUiState): MusicBrowseUiState {
+	val next = change()
+	return if (next.isLoading && next.hasRows()) next.copy(isLoading = false) else next
+}
+
+/**
+ * The Playlists row. With user data Jellyfin first works out the watched state of every entry of every
+ * playlist: 18 s or more on a large catalogue (#315), the same cost as #204 and #310. The cards don't show it.
+ */
+internal fun musicPlaylistsRequest() = GetItemsRequest(
+	fields = ItemRepository.itemFields,
+	includeItemTypes = setOf(BaseItemKind.PLAYLIST),
+	imageTypeLimit = 1,
+	recursive = true,
+	sortBy = setOf(ItemSortBy.DATE_CREATED),
+	sortOrder = setOf(SortOrder.DESCENDING),
+	enableUserData = false,
 )
 
 class MusicBrowseViewModel(
@@ -92,10 +120,10 @@ class MusicBrowseViewModel(
 				favoritesJob.join()
 				playlistsJob.join()
 
-				_uiState.value = _uiState.value.copy(isLoading = false)
+				_uiState.update { it.copy(isLoading = false) }
 			} catch (err: Exception) {
 				Timber.e(err, "Failed to load music library rows")
-				_uiState.value = _uiState.value.copy(isLoading = false)
+				_uiState.update { it.copy(isLoading = false) }
 			}
 		}
 	}
@@ -112,7 +140,7 @@ class MusicBrowseViewModel(
 					groupItems = true,
 				).content
 			}
-			_uiState.value = _uiState.value.copy(latestAudio = items)
+			_uiState.update { it.withRow { copy(latestAudio = items) } }
 		} catch (err: ApiClientException) {
 			Timber.e(err, "Failed to load latest audio")
 		}
@@ -134,7 +162,7 @@ class MusicBrowseViewModel(
 					limit = 50,
 				).content
 			}
-			_uiState.value = _uiState.value.copy(lastPlayed = response.items)
+			_uiState.update { it.withRow { copy(lastPlayed = response.items) } }
 		} catch (err: ApiClientException) {
 			Timber.e(err, "Failed to load last played")
 		}
@@ -153,7 +181,7 @@ class MusicBrowseViewModel(
 					sortBy = setOf(ItemSortBy.SORT_NAME),
 				).content
 			}
-			_uiState.value = _uiState.value.copy(favoriteAlbums = response.items)
+			_uiState.update { it.withRow { copy(favoriteAlbums = response.items) } }
 		} catch (err: ApiClientException) {
 			Timber.e(err, "Failed to load favorite albums")
 		}
@@ -162,16 +190,9 @@ class MusicBrowseViewModel(
 	private suspend fun loadPlaylists() {
 		try {
 			val response = withContext(Dispatchers.IO) {
-				effectiveApi.itemsApi.getItems(
-					fields = ItemRepository.itemFields,
-					includeItemTypes = setOf(BaseItemKind.PLAYLIST),
-					imageTypeLimit = 1,
-					recursive = true,
-					sortBy = setOf(ItemSortBy.DATE_CREATED),
-					sortOrder = setOf(SortOrder.DESCENDING),
-				).content
+				effectiveApi.itemsApi.getItems(musicPlaylistsRequest()).content
 			}
-			_uiState.value = _uiState.value.copy(playlists = response.items)
+			_uiState.update { it.withRow { copy(playlists = response.items) } }
 		} catch (err: ApiClientException) {
 			Timber.e(err, "Failed to load playlists")
 		}

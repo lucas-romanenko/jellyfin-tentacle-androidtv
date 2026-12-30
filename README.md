@@ -90,14 +90,8 @@ Tentacle is the first Android TV client with native Jellyseerr and Seerr support
 - Settings push automatically on change with debounced uploads
 - Consolidated **Plugin Settings** screen for all synced preferences
 
-### MDBList Ratings Integration
-- **Multiple Rating Sources** — display ratings from various platforms:
-  - AniList, IMDB, Letterboxd, Metacritic, Metacritic User
-  - MyAnimeList, Roger Ebert, Rotten Tomatoes, RT Audience, TMDB, Trakt
-- **Server-hosted rating icons** — icons served from the Tentacle plugin (no bundled assets needed)
-- No client-side API keys required — all requests routed through the server plugin
-- TMDB episode ratings with series community rating fallback
-- Episode ratings displayed in library views
+### Ratings
+- **IMDb and Rotten Tomatoes only** — the two scores Tentacle puts on movies and series, shown with their logos; episodes and seasons show no score
 
 ### 🛠️ Customizable Toolbar
 - **Toggle buttons** - Show/hide Shuffle, Genres, and Favorites buttons

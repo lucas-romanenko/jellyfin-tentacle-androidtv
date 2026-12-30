@@ -20,7 +20,6 @@ import org.jellyfin.androidtv.util.apiclient.ioCall
 import org.jellyfin.androidtv.auth.repository.ServerRepository
 import org.jellyfin.androidtv.auth.repository.UserRepository
 import org.jellyfin.androidtv.data.eventhandling.SocketHandler
-import org.jellyfin.androidtv.data.repository.MdbListRepository
 import org.jellyfin.androidtv.data.repository.NotificationsRepository
 import org.jellyfin.androidtv.ui.composable.item.CardPreviewPlayer
 import org.jellyfin.androidtv.data.service.SelfUpdateMode
@@ -56,8 +55,6 @@ class JellyfinApplication : Application(), SingletonImageLoader.Factory {
 		super.onTrimMemory(level)
 		if (level < ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) return
 		CardPreviewPlayer.releaseIfIdle()
-		val mdbListRepository by inject<MdbListRepository>()
-		mdbListRepository.clearCache()
 	}
 
 	/**

@@ -8,21 +8,12 @@ import android.view.Gravity
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.findViewTreeLifecycleOwner
-import androidx.lifecycle.lifecycleScope
 import coil3.SingletonImageLoader
 import coil3.asDrawable
 import coil3.request.ImageRequest
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.jellyfin.androidtv.R
-import org.jellyfin.androidtv.data.repository.MdbListRepository
 import org.jellyfin.androidtv.data.repository.RatingIconProvider
-import org.jellyfin.androidtv.data.repository.TmdbRepository
-import org.jellyfin.androidtv.preference.UserSettingPreferences
+import org.jellyfin.androidtv.ui.browsing.composable.inforow.titleScores
 import org.jellyfin.androidtv.ui.composable.getResolutionName
 import org.jellyfin.androidtv.util.TimeUtils
 import org.jellyfin.androidtv.util.sdk.hasTentacleLabel
@@ -44,9 +35,6 @@ class SimpleInfoRowView @JvmOverloads constructor(
 	attrs: AttributeSet? = null,
 ) : LinearLayout(context, attrs), KoinComponent {
 	
-	private val userSettingPreferences by inject<UserSettingPreferences>()
-	private val mdbListRepository by inject<MdbListRepository>()
-	private val tmdbRepository by inject<TmdbRepository>()
 	private val apiClient by inject<ApiClient>()
 	private val items = mutableListOf<TextView>()
 	private var currentItemId: String? = null
@@ -69,17 +57,7 @@ class SimpleInfoRowView @JvmOverloads constructor(
 		}
 	}
 	
-	// Rating lookups for the shown item; a newer item cancels them (fast D-pad scrolling
-	// otherwise left a pile of MDBList/TMDB requests running for cards long passed).
-	private val ratingFetches = mutableListOf<Job>()
-
-	private fun launchRatingFetch(block: suspend CoroutineScope.() -> Unit) {
-		findViewTreeLifecycleOwner()?.lifecycleScope?.launch(block = block)?.let(ratingFetches::add)
-	}
-
 	fun setItem(item: BaseItemDto?) {
-		ratingFetches.forEach { it.cancel() }
-		ratingFetches.clear()
 		items.forEach { 
 			it.visibility = GONE
 			it.text = ""
@@ -154,131 +132,11 @@ class SimpleInfoRowView @JvmOverloads constructor(
 			setItemText(index++, metadataItems.joinToString(" • "))
 		}
 		
-		val itemIdAtFetchTime = item.id.toString()
-		val isEpisode = item.type == BaseItemKind.EPISODE
-		val enableAdditionalRatings = userSettingPreferences[UserSettingPreferences.enableAdditionalRatings]
-		val enableEpisodeRatings = userSettingPreferences[UserSettingPreferences.enableEpisodeRatings]
-
-		val starsRating = item.communityRating
-
-		if (enableAdditionalRatings) {
-			val ratingsStartIndex = index
-			launchRatingFetch {
-				try {
-					val apiRatings = mdbListRepository.getRatings(item)
-					val episodeRating = if (enableEpisodeRatings && isEpisode) {
-						try { tmdbRepository.getEpisodeRating(item) } catch (_: Exception) { null }
-					} else null
-					val seriesRating = if (isEpisode && starsRating == null) {
-						try { tmdbRepository.getSeriesCommunityRating(item) } catch (_: Exception) { null }
-					} else null
-
-					if (currentItemId == itemIdAtFetchTime) {
-						withContext(Dispatchers.Main) {
-							if (currentItemId == itemIdAtFetchTime) {
-								var rIndex = ratingsStartIndex
-
-								val displayStars = starsRating ?: seriesRating
-								if (displayStars != null) {
-									setItemText(rIndex++, "⭐ ${String.format("%.1f", displayStars)}")
-								}
-
-								apiRatings?.forEach { (source, value) ->
-									if (source == "tomatoes" && item.criticRating != null) return@forEach
-									if (isEpisode && enableEpisodeRatings && source == "tmdb") return@forEach
-									val formattedRating = formatRating(source, value)
-									val icon = RatingIconProvider.getIcon(apiClient.baseUrl, source, value.toInt())
-									if (icon != null) setItemTextWithIcon(rIndex, formattedRating, icon)
-									else setItemText(rIndex, formattedRating)
-									rIndex++
-								}
-
-								if (apiRatings?.containsKey("tomatoes") != true) {
-									item.criticRating?.let { critic ->
-										val scorePercent = critic.toInt()
-										val formattedRating = "${scorePercent}%"
-										val icon = RatingIconProvider.getIcon(apiClient.baseUrl, "tomatoes", scorePercent)
-										if (icon != null) setItemTextWithIcon(rIndex, formattedRating, icon)
-										else setItemText(rIndex, formattedRating)
-										rIndex++
-									}
-								}
-
-								if (episodeRating != null) {
-									val formattedRating = "${(episodeRating * 10f).toInt()}%"
-									val icon = RatingIconProvider.getIcon(apiClient.baseUrl, "tmdb")
-									if (icon != null) setItemTextWithIcon(rIndex, formattedRating, icon)
-									rIndex++
-								}
-							}
-						}
-					}
-				} catch (_: Exception) { }
-			}
-		} else {
-			if (starsRating != null) {
-				setItemText(index++, "⭐ ${String.format("%.1f", starsRating)}")
-			} else if (isEpisode) {
-				val starsIndex = index++
-				launchRatingFetch {
-					try {
-						val seriesRating = tmdbRepository.getSeriesCommunityRating(item)
-						if (currentItemId == itemIdAtFetchTime && seriesRating != null) {
-							withContext(Dispatchers.Main) {
-								if (currentItemId == itemIdAtFetchTime) {
-									setItemText(starsIndex, "⭐ ${String.format("%.1f", seriesRating)}")
-								}
-							}
-						}
-					} catch (_: Exception) { }
-				}
-			}
-
-			item.criticRating?.let { critic ->
-				val scorePercent = critic.toInt()
-				val formattedRating = "${scorePercent}%"
-				val icon = RatingIconProvider.getIcon(apiClient.baseUrl, "tomatoes", scorePercent)
-				if (icon != null) {
-					setItemTextWithIcon(index++, formattedRating, icon)
-				} else {
-					setItemText(index++, formattedRating)
-				}
-			}
-
-			if (enableEpisodeRatings && isEpisode) {
-				val episodeRatingIndex = index++
-				launchRatingFetch {
-					try {
-						val episodeRating = tmdbRepository.getEpisodeRating(item)
-						if (currentItemId == itemIdAtFetchTime && episodeRating != null) {
-							withContext(Dispatchers.Main) {
-								if (currentItemId == itemIdAtFetchTime) {
-									val formattedRating = "${(episodeRating * 10f).toInt()}%"
-									val icon = RatingIconProvider.getIcon(apiClient.baseUrl, "tmdb")
-									if (icon != null) setItemTextWithIcon(episodeRatingIndex, formattedRating, icon)
-								}
-							}
-						}
-					} catch (_: Exception) { }
-				}
-			}
-		}
-	}
-	
-	private fun formatRating(source: String, rating: Float): String {
-		return when (source) {
-			"imdb" -> String.format("%.1f", rating)
-			"tmdb" -> "${rating.toInt()}%"
-			"metacritic" -> "${rating.toInt()}%"
-			"metacriticuser" -> "${rating.toInt()}%"
-			"trakt" -> "${rating.toInt()}%"
-			"letterboxd" -> String.format("%.1f", rating)
-			"rogerebert" -> String.format("%.1f", rating)
-			"myanimelist" -> String.format("%.1f", rating)
-			"anilist" -> "${rating.toInt()}%"
-			"tomatoes" -> "${rating.toInt()}%"
-			"popcorn" -> "${rating.toInt()}%"
-			else -> String.format("%.1f", rating)
+		// IMDb and Rotten Tomatoes only, straight from the item (no lookups)
+		item.titleScores.forEach { score ->
+			val icon = RatingIconProvider.getIcon(apiClient.baseUrl, score.source, score.percent)
+			if (icon != null) setItemTextWithIcon(index++, score.value, icon)
+			else setItemText(index++, "${score.label} ${score.value}")
 		}
 	}
 	
@@ -306,11 +164,14 @@ class SimpleInfoRowView @JvmOverloads constructor(
 				}
 				is RatingIconProvider.RatingIcon.ServerUrl -> {
 					val size = dpToPx(16)
+					val itemId = currentItemId
 					val imageLoader = SingletonImageLoader.get(context)
 					val request = ImageRequest.Builder(context)
 						.data(icon.url)
 						.target(
 							onSuccess = { image ->
+								// A newer item may already use this TextView
+								if (currentItemId != itemId) return@target
 								val drawable = image.asDrawable(context.resources)
 								drawable.setBounds(0, 0, size, size)
 								textView.setCompoundDrawables(drawable, null, null, null)

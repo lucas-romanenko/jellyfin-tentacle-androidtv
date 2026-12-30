@@ -161,8 +161,8 @@
     <string name="lbl_date_series_added">Date series added</string>
     <string name="lbl_date_episode_added">Date episode added</string>
     <string name="lbl_premier_date">Premier date</string>
-    <string name="lbl_critic_rating">Critic rating</string>
-    <string name="lbl_community_rating">Community rating</string>
+    <string name="lbl_critic_rating">Rotten Tomatoes rating</string>
+    <string name="lbl_community_rating">IMDb rating</string>
     <string name="lbl_rating">Rating</string>
     <string name="lbl_starting_with">beginning with those whose name starts with</string>
     <string name="lbl_display_preferences">Display preferences</string>

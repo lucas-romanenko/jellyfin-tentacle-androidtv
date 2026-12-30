@@ -113,7 +113,7 @@ auth/store/AuthenticationStore.kt       stored credentials (server -> user -> to
 ```
 
 Inherited from Moonfin and still here: Emby support and multi-server
-aggregation (`MultiServerRepository`), MDBList ratings, trailer previews
+aggregation (`MultiServerRepository`), trailer previews
 (NewPipe Extractor, SponsorBlock), SyncPlay, screensaver, folder view,
 self-update (github flavor). Not in this app: Jellyseerr/Seerr and the
 seasonal effects.

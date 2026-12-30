@@ -512,25 +512,17 @@ internal fun DiscoverDetailDialog(
 								.padding(horizontal = 32.dp)
 								.padding(top = DiscoverDetailLayout.TEXT_TOP_PADDING_DP.dp),
 						) {
-							// Metadata line: rating, runtime (movies), genres
-							val rating = d?.rating?.takeIf { it > 0 } ?: item.rating.takeIf { it > 0 }
+							// Metadata line: runtime (movies), genres. No TMDB score: the app shows only
+							// IMDb and Rotten Tomatoes, which Discover titles don't carry.
 							val runtimeText = if (item.mediaType == "movie") {
 								d?.runtime?.takeIf { it > 0 }?.let { formatRuntime(it) }
 							} else null
 							val genresText = d?.genres?.takeIf { it.isNotEmpty() }?.joinToString(" • ")
-							if (rating != null || runtimeText != null || genresText != null) {
+							if (runtimeText != null || genresText != null) {
 								Row(
 									verticalAlignment = Alignment.CenterVertically,
 									horizontalArrangement = Arrangement.spacedBy(12.dp),
 								) {
-									if (rating != null) {
-										Text(
-											text = "★ $rating",
-											fontSize = 13.sp,
-											color = Color(0xFFFFC107),
-											fontWeight = FontWeight.Bold,
-										)
-									}
 									if (runtimeText != null) {
 										Text(
 											text = runtimeText,

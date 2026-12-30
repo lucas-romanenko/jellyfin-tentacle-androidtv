@@ -1543,6 +1543,28 @@ class TentacleRepository(
 		}
 	}
 
+	// The server may check the provider's account first: a few seconds, never longer
+	private val problemClient: OkHttpClient by lazy {
+		httpClient.newBuilder()
+			.connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+			.readTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
+			.callTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
+			.build()
+	}
+
+	/** Why [itemId]'s stream can't open, in plain words ([StreamProblem]); null when unknown or no answer. */
+	suspend fun getStreamProblem(itemId: String): StreamProblem? = withContext(Dispatchers.IO) {
+		try {
+			val url = buildUrl("/Tentacle/StreamProblem") + "&itemId=" + java.net.URLEncoder.encode(itemId, "UTF-8")
+			problemClient.newCall(Request.Builder().url(url).get().build()).execute().use { response ->
+				parseStreamProblem(response.code, response.body?.string())
+			}
+		} catch (e: Exception) {
+			Timber.d(e, "Stream problem unavailable")
+			null
+		}
+	}
+
 	/**
 	 * May the guide play a live preview now ([LivePreviewAnswer]); null when there is no answer.
 	 * [previewing]: this TV's own preview is running, so the server doesn't count it against itself.

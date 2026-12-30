@@ -472,6 +472,9 @@ public class PlaybackController implements PlaybackControllerNotifiable {
         return hasNextItem() ? mItems.get(mCurrentIndex + 1) : null;
     }
 
+    // The item whose stream problem was asked for already (once per item, not per retry)
+    private String streamProblemAskedFor = null;
+
     public boolean hasPreviousItem() {
         return mItems != null && mCurrentIndex - 1 >= 0;
     }
@@ -573,6 +576,11 @@ public class PlaybackController implements PlaybackControllerNotifiable {
                         : isLiveTv ? mFragment.getString(R.string.msg_live_channel_unavailable)
                         : mFragment.getString(R.string.too_many_errors);
                 Utils.showToast(mFragment.getContext(), message);
+                // The server's reason is the last word when it has one (shows after the player closed)
+                BaseItemDto failed = getCurrentlyPlayingItem();
+                if (!isLiveTv && failed != null) {
+                    StreamProblemNotice.onPlaybackError(mFragment.getContext(), failed.getId().toString(), true);
+                }
                 mFragment.closePlayer();
             }
         }
@@ -2137,6 +2145,13 @@ public class PlaybackController implements PlaybackControllerNotifiable {
         } else {
             String msg = mFragment.getString(R.string.video_error_unknown_error);
             Timber.e("Playback error - %s", msg);
+            // A Tentacle stream says why it can't open (subscription ended, unavailable, busy);
+            // once per item, the retries below would only ask again
+            BaseItemDto failed = getCurrentlyPlayingItem();
+            if (failed != null && !failed.getId().toString().equals(streamProblemAskedFor)) {
+                streamProblemAskedFor = failed.getId().toString();
+                StreamProblemNotice.onPlaybackError(mFragment.getContext(), streamProblemAskedFor, false);
+            }
         }
         playerErrorEncountered();
     }

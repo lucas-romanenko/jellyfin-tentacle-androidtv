@@ -119,6 +119,12 @@ The code wins where they differ.
   text when the guide opens, instead of "Unable to load channels", and
   next to the player's "Error streaming live TV" (same text at most once
   per 30 s).
+- **Why a film or episode won't play**: `/Tentacle/StreamProblem?itemId=`
+  (12 s; null or no answer = nothing shown). `ui/playback/StreamProblemNotice.kt`
+  shows the server's title and text (worded per person, family words never
+  name the provider) on the first playback error of an item and again when
+  the player gives up (after its "too many errors" toast). Parser:
+  `data/repository/StreamProblem.kt`.
 - **Live TV guide** (`ui/livetv/LiveTvGuideFragment.java`, pure helpers in
   `ui/livetv/GuideModel.kt`, `GuideModelTests`; plain Jellyfin, no plugin
   call): Live TV (the library tile, the sidebar, `ItemLauncher`) opens
@@ -333,6 +339,7 @@ and has no callers: don't wire it to a button for ordinary users.
 | Method | Path | Auth |
 |---|---|---|
 | POST | `/Tentacle/Refresh` | admin |
+| GET | `/Tentacle/StreamProblem?itemId=` | user (why a film/episode can't open: `{"problem": {reason, title, text}}` or `{"problem": null}`; `StreamProblemNotice` shows it on a playback error and when the player gives up) |
 | GET | `/TentacleDiscover/Activity` | user |
 | POST | `/TentacleDiscover/AddToRadarr` | user (`better_copy: true`: the details screen's Better copy, server #906) |
 | POST | `/TentacleDiscover/AddToSonarr` | user |

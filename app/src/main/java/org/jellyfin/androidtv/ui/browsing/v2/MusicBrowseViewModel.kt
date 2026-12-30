@@ -59,6 +59,18 @@ internal fun musicPlaylistsRequest() = GetItemsRequest(
 	enableUserData = false,
 )
 
+/**
+ * The playlists the Music page's Playlists row shows (#317). Tentacle's own lists (films, shows,
+ * YouTube channels) carry the provider id `Tentacle` (the plugin's TENTACLE_PLAYLIST_MARK) and are
+ * dropped, as is a list whose only genre is YouTube (videos, never music). Jellyfin's MediaType
+ * can't tell them apart: it answers Audio for most of Tentacle's lists. A person's own playlist
+ * stays, whatever it holds. Home and the Library pages keep showing Tentacle's lists.
+ */
+internal fun musicPlaylists(items: List<BaseItemDto>): List<BaseItemDto> = items.filterNot { item ->
+	item.providerIds.orEmpty().any { (key, value) -> key.equals("Tentacle", ignoreCase = true) && !value.isNullOrEmpty() } ||
+		item.genres.orEmpty().let { it.isNotEmpty() && it.all { genre -> genre.equals("YouTube", ignoreCase = true) } }
+}
+
 class MusicBrowseViewModel(
 	private val api: ApiClient,
 	private val apiClientFactory: ApiClientFactory,
@@ -192,7 +204,7 @@ class MusicBrowseViewModel(
 			val response = withContext(Dispatchers.IO) {
 				effectiveApi.itemsApi.getItems(musicPlaylistsRequest()).content
 			}
-			_uiState.update { it.withRow { copy(playlists = response.items) } }
+			_uiState.update { it.withRow { copy(playlists = musicPlaylists(response.items)) } }
 		} catch (err: ApiClientException) {
 			Timber.e(err, "Failed to load playlists")
 		}

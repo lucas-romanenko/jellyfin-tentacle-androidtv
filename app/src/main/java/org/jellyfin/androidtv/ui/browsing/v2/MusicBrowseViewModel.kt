@@ -59,6 +59,9 @@ internal fun musicPlaylistsRequest() = GetItemsRequest(
 	enableUserData = false,
 )
 
+/** The playlists the Music page's Playlists row shows (#317). */
+internal fun musicPlaylists(items: List<BaseItemDto>): List<BaseItemDto> = items
+
 class MusicBrowseViewModel(
 	private val api: ApiClient,
 	private val apiClientFactory: ApiClientFactory,
@@ -192,7 +195,7 @@ class MusicBrowseViewModel(
 			val response = withContext(Dispatchers.IO) {
 				effectiveApi.itemsApi.getItems(musicPlaylistsRequest()).content
 			}
-			_uiState.update { it.withRow { copy(playlists = response.items) } }
+			_uiState.update { it.withRow { copy(playlists = musicPlaylists(response.items)) } }
 		} catch (err: ApiClientException) {
 			Timber.e(err, "Failed to load playlists")
 		}

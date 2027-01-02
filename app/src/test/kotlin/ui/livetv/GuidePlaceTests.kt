@@ -17,10 +17,37 @@ class GuidePlaceTests : FunSpec({
 		atNow: Boolean = false,
 		focus: Int? = 301,
 		lastPlayedAtLeave: Int? = 12,
+		focusTime: LocalDateTime? = null,
 	) = GuidePlace(
 		GuideView.ALL, guideStart, pageStart?.let(ids::get), top?.let(ids::get), 20, leftTime, atNow,
-		focus?.let(ids::get), lastPlayedAtLeave?.let(ids::get),
+		focus?.let(ids::get), lastPlayedAtLeave?.let(ids::get), focusTime,
 	)
+
+	test("back from a later programme's page: that programme, not the one at the left edge") {
+		val edge = LocalDateTime.of(2026, 10, 22, 16, 30)
+		val programme = edge.plusHours(1)
+		placeCellTime(place(focusTime = programme), ids[301], ids[12], edge) shouldBe programme
+		// one that was on now, or began before the left edge: the left edge
+		placeCellTime(place(focusTime = null), ids[301], ids[12], edge) shouldBe edge
+		placeCellTime(place(focusTime = edge.minusMinutes(10)), ids[301], ids[12], edge) shouldBe edge
+		// a channel was played meanwhile, or the focus goes to another row: the left edge
+		placeCellTime(place(focusTime = programme), ids[301], ids[301], edge) shouldBe edge
+		placeCellTime(place(focusTime = programme), ids[302], ids[12], edge) shouldBe edge
+	}
+
+	test("with a later programme to come back to, the hours in view stay as they were") {
+		val page = LocalDateTime.of(2026, 10, 22, 14, 30)
+		val left = page.plusMinutes(10)
+		placeScrollX(place(leftTime = left, atNow = true, focusTime = page.plusHours(2)), page, pxPerMinute = 7) shouldBe 70
+		placeScrollX(place(leftTime = left, atNow = true), page, pxPerMinute = 7) shouldBe 0
+	}
+
+	test("laterStart: only for a programme that hasn't begun") {
+		laterStart(now.plusMinutes(1), now) shouldBe now.plusMinutes(1)
+		laterStart(now, now) shouldBe null
+		laterStart(now.minusHours(1), now) shouldBe null
+		laterStart(null, now) shouldBe null
+	}
 
 	test("the hours page: the one left when it is ahead, else the current half hour's") {
 		val ahead = LocalDateTime.of(2026, 10, 23, 0, 0)

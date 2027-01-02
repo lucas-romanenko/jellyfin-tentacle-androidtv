@@ -117,6 +117,9 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
     // Another day was chosen in the top row: the rows come back at the channel one was on
     private boolean mKeepRowForDay = false;
     private GuideBackToTop mBackToTop;
+    // Other channels asked for (paging row) from a later programme: the page comes back at that time
+    private LocalDateTime mKeepTime = null;
+    private int mKeepScrollX = 0;
 
     BaseItemDto mSelectedProgram;
     // The live preview in the header's box (GuidePreview)
@@ -752,6 +755,7 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
         TvManager.forceReload(); // don't allow cache
         UUID selected = selectedChannelId();
         if (selected != null) mFirstFocusChannelId = selected;
+        mKeepTime = null;
         fillTimeLine(startTime, getGuideHours());
         loadProgramData();
     }
@@ -785,6 +789,9 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
 
         // The page before, asked for with its row on top: back next to where one was, not at its first channel
         View focus = getActivity() != null ? getActivity().getCurrentFocus() : null;
+        mKeepTime = focus instanceof GuidePagingButton && mSelectedProgram != null
+                ? GuidePlaces.laterStart(mSelectedProgram.getStartDate(), LocalDateTime.now()) : null;
+        mKeepScrollX = mProgramHScroller != null ? mProgramHScroller.getScrollX() : 0;
         if (focus instanceof GuidePagingButton && start < mCurrentDisplayChannelStartNdx && end > start) {
             mFirstFocusChannelId = mAllChannels.get(Math.min(end, mCurrentDisplayChannelStartNdx) - 1).getId();
         }
@@ -1035,7 +1042,7 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
         private void focusEarly() {
             if (focusedEarly != null || firstFocusView == null || mKeepHeaderFocus || pendingPlace() != null) return;
             if (focusChannelFound || mFirstFocusChannelId == null || added >= screenful) {
-                onNowIn(firstFocusView).requestFocus();
+                cellToFocus(firstFocusView).requestFocus();
                 focusedEarly = firstFocusView;
             }
         }
@@ -1076,8 +1083,9 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
             // Left for a channel while the rows went up: the place kept on leaving stays for the way back
             if (isResumed()) {
                 if (firstFocusView != null && !mKeepHeaderFocus && firstFocusView != focusedEarly) {
-                    onNowIn(firstFocusView).requestFocus();
+                    cellToFocus(firstFocusView).requestFocus();
                 }
+                if (mKeepTime != null) keepScrollX(mKeepScrollX);
                 if (pendingPlace() != null) restorePlace();
                 // Something always has focus once the rows are up (after restorePlace's own post)
                 final View fallback = firstFocusView;
@@ -1086,6 +1094,7 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
             if (mKeepRowForDay && focusChannelFound && firstFocusView != null) keepRow(firstFocusView);
             mKeepRowForDay = false;
             mKeepHeaderFocus = false;
+            mKeepTime = null;
 
             onFirstScreen(displayedChannels);
             timing("whole page on screen: " + displayedChannels + " rows");
@@ -1103,11 +1112,29 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
 
     /** The row in view again, and the press down from the top row goes to it. */
     private void keepRow(final View row) {
-        if (mBackToTop != null) mBackToTop.returnTo(onNowIn(row));
+        View focus = getActivity() != null ? getActivity().getCurrentFocus() : null;
+        if (isResumed() && focus != null && (isInGrid(focus) || focus == mResetButton)) {
+            // Down was pressed while the rows were going up, so it went to whichever was nearest
+            onNowIn(row).requestFocus();
+        } else if (mBackToTop != null) {
+            mBackToTop.returnTo(onNowIn(row));
+        }
         mProgramRows.post(() -> {
             if (!isAdded() || mProgramVScroller == null || !row.isAttachedToWindow()) return;
             mProgramVScroller.scrollTo(0, Math.max(0, row.getTop() - (mProgramVScroller.getHeight() - row.getHeight()) / 2));
         });
+    }
+
+    /** The cell of [row] the focus goes to: at the time kept (other channels asked for), else on now. */
+    private View cellToFocus(View row) {
+        return mKeepTime != null && row instanceof LinearLayout ? cellAt((LinearLayout) row, mKeepTime) : onNowIn(row);
+    }
+
+    /** The same hours in view as before the rows were built again, once the focus has scrolled. */
+    private void keepScrollX(final int x) {
+        mProgramRows.post(() -> mProgramRows.post(() -> {
+            if (isAdded() && mProgramHScroller != null) mProgramHScroller.scrollTo(x, mProgramHScroller.getScrollY());
+        }));
     }
 
     /** The button of the list on screen (Favorites or All). */
@@ -1353,8 +1380,10 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
         UUID pageStart = mCurrentDisplayChannelStartNdx >= 0 && mCurrentDisplayChannelStartNdx < mAllChannels.size()
                 ? mAllChannels.get(mCurrentDisplayChannelStartNdx).getId() : null;
         UUID focus = mSelectedProgram != null ? mSelectedProgram.getChannelId() : null;
+        LocalDateTime focusTime = mSelectedProgramView instanceof ProgramGridCell && mSelectedProgram != null
+                ? GuidePlaces.laterStart(mSelectedProgram.getStartDate(), LocalDateTime.now()) : null;
         return new GuidePlace(mView, mCurrentGuideStart, pageStart, topId, offset, left,
-                GuidePlaces.placeAtNow(left, LocalDateTime.now()), focus, TvManager.getLastLiveTvChannel());
+                GuidePlaces.placeAtNow(left, LocalDateTime.now()), focus, TvManager.getLastLiveTvChannel(), focusTime);
     }
 
     /**
@@ -1386,7 +1415,7 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
             final int y = GuidePlaces.placeScrollY(topRowTop, place.getTopOffset(), focusRowTop, guideRowHeightPx, mProgramVScroller.getHeight());
             if (focusRow != null) {
                 LocalDateTime at = place.getAtNow() ? LocalDateTime.now() : mCurrentGuideStart.plusMinutes(guideRowWidthPerMinPx > 0 ? x / guideRowWidthPerMinPx : 0);
-                cellAt(focusRow, at).requestFocus();
+                cellAt(focusRow, GuidePlaces.placeCellTime(place, focusId, TvManager.getLastLiveTvChannel(), at)).requestFocus();
             }
             // After the scroll the focus asked for (it runs at the next layout)
             mProgramRows.post(() -> {

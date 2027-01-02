@@ -26,8 +26,6 @@ import org.jellyfin.androidtv.data.repository.HomeVersionTracker
 import org.jellyfin.androidtv.data.repository.ItemMutationRepository
 import org.jellyfin.androidtv.data.repository.ItemMutationRepositoryImpl
 import org.jellyfin.androidtv.data.repository.LocalWatchlistRepository
-import org.jellyfin.androidtv.data.repository.MdbListRepository
-import org.jellyfin.androidtv.data.repository.TmdbRepository
 import org.jellyfin.androidtv.data.repository.NotificationsRepository
 import org.jellyfin.androidtv.data.repository.NotificationsRepositoryImpl
 import org.jellyfin.androidtv.data.repository.TentacleRepository
@@ -196,8 +194,6 @@ val appModule = module {
 		org.jellyfin.androidtv.data.repository.ParentalControlsRepositoryImpl(androidContext(), get(), get())
 	}
 
-	single { MdbListRepository(get<OkHttpFactory>().createClient(get()), get()) }
-	single { TmdbRepository(get<OkHttpFactory>().createClient(get()), get(), get()) }
 	// Tentacle plugin integration
 	single { TentacleRepository(androidContext(), get(), get(), get<OkHttpFactory>().createClient(get<HttpClientOptions>())) }
 	single { org.jellyfin.androidtv.data.repository.MultiViewRepository(get(), get(), get<OkHttpFactory>().createClient(get<HttpClientOptions>())) }

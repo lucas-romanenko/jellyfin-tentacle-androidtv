@@ -26,9 +26,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -54,12 +52,12 @@ import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.toBitmap
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jellyfin.androidtv.R
-import org.jellyfin.androidtv.data.repository.MdbListRepository
 import org.jellyfin.androidtv.data.repository.RatingIconProvider
+import org.jellyfin.androidtv.ui.browsing.composable.inforow.TitleScore
+import org.jellyfin.androidtv.ui.browsing.composable.inforow.titleScores
 import org.jellyfin.androidtv.preference.UserPreferences
 import org.jellyfin.androidtv.preference.UserSettingPreferences
 import org.jellyfin.androidtv.preference.constant.NavbarPosition
@@ -404,69 +402,14 @@ private fun ErrorView(message: String) {
 		)
 	}
 }
+/** The slide's IMDb and Rotten Tomatoes scores (see [titleScores]); nothing for other kinds. */
 @Composable
 private fun MediaBarRating(item: MediaBarSlideItem) {
-	val userSettingPreferences = koinInject<UserSettingPreferences>()
-	val settingsClosedCounter by koinActivityViewModel<SettingsViewModel>().settingsClosedCounter.collectAsState()
-	val mdbListRepository = koinInject<MdbListRepository>()
-	val apiClient = koinInject<ApiClient>()
-	val baseUrl = apiClient.baseUrl
-
-	val enableAdditionalRatings = remember(settingsClosedCounter) { userSettingPreferences[UserSettingPreferences.enableAdditionalRatings] }
-
-	var apiRatings by remember(item.itemId) { mutableStateOf<Map<String, Float>?>(null) }
-
-	val needsExternalRating = enableAdditionalRatings && 
-		(item.tmdbId != null || item.imdbId != null)
-
-	var isLoading by remember(item.itemId) { mutableStateOf(needsExternalRating) }
-
-	if (needsExternalRating) {
-		LaunchedEffect(item.itemId) {
-			if (item.tmdbId == null && item.imdbId == null) {
-				isLoading = false
-				return@LaunchedEffect
-			}
-			
-			isLoading = true
-			try {
-				val fakeItem = org.jellyfin.sdk.model.api.BaseItemDto(
-					id = item.itemId,
-					name = item.title,
-					type = item.itemType,
-					providerIds = buildMap {
-						item.tmdbId?.let { put("Tmdb", it) }
-						item.imdbId?.let { put("Imdb", it) }
-					}
-				)
-				apiRatings = mdbListRepository.getRatings(fakeItem)
-			} catch (e: CancellationException) {
-				throw e
-			} catch (e: Exception) {
-			} finally {
-				isLoading = false
-			}
-		}
+	val scores = remember(item.itemId, item.itemType, item.communityRating, item.criticRating) {
+		titleScores(item.itemType, item.communityRating, item.criticRating?.toFloat())
 	}
-
-	val allRatings = remember(apiRatings, item.criticRating, item.communityRating) {
-		linkedMapOf<String, Float>().apply {
-			item.communityRating?.let { put("stars", it) }
-			apiRatings?.forEach { (source, value) ->
-				if (source == "tomatoes" && item.criticRating != null) return@forEach
-				put(source, value)
-			}
-			// Fallback: if API didn't provide tomatoes but item has criticRating
-			if ("tomatoes" !in this) {
-				item.criticRating?.let { put("tomatoes", it.toFloat()) }
-			}
-		}
-	}
-
-	if (isLoading && needsExternalRating) {
-		Box(modifier = Modifier.height(21.dp))
-		return
-	}
+	if (scores.isEmpty()) return
+	val baseUrl = koinInject<ApiClient>().baseUrl
 
 	// Show ratings in a wrapping flow row
 	@OptIn(ExperimentalLayoutApi::class)
@@ -474,55 +417,30 @@ private fun MediaBarRating(item: MediaBarSlideItem) {
 		verticalArrangement = Arrangement.spacedBy(4.dp),
 		horizontalArrangement = Arrangement.spacedBy(16.dp)
 	) {
-		allRatings.forEach { (source, value) ->
-			if (!enableAdditionalRatings && source != "stars" && source != "tomatoes") return@forEach
-			SingleRating(source = source, rating = value, baseUrl = baseUrl)
-		}
+		scores.forEach { score -> SingleRating(score = score, baseUrl = baseUrl) }
 	}
 }
 
 @Composable
-private fun SingleRating(source: String, rating: Float, baseUrl: String?) {
+private fun SingleRating(score: TitleScore, baseUrl: String?) {
 	Row(verticalAlignment = Alignment.CenterVertically) {
-		val displayText = when (source) {
-			"tomatoes" -> "${rating.toInt()}%"
-			"popcorn" -> "${rating.toInt()}%"
-			"stars" -> String.format("%.1f", rating)
-			"imdb", "myanimelist" -> String.format("%.1f", rating)
-			"tmdb", "metacritic", "metacriticuser", "trakt", "anilist" -> "${rating.toInt()}%"
-			"letterboxd", "rogerebert" -> String.format("%.1f", rating)
-			else -> String.format("%.1f", rating)
-		}
-
-		if (source == "stars") {
-			Text(
-				text = "★",
-				color = Color(0xFFFFD700),
-				fontSize = 16.sp
+		when (val icon = RatingIconProvider.getIcon(baseUrl, score.source, score.percent)) {
+			is RatingIconProvider.RatingIcon.ServerUrl -> coil3.compose.AsyncImage(
+				model = icon.url,
+				contentDescription = score.label,
+				modifier = Modifier.size(20.dp)
 			)
-			Spacer(modifier = Modifier.width(4.dp))
-		} else {
-			val scorePercent = rating.toInt()
-			val icon = RatingIconProvider.getIcon(baseUrl, source, scorePercent)
-			icon?.let {
-				when (it) {
-					is RatingIconProvider.RatingIcon.ServerUrl -> coil3.compose.AsyncImage(
-						model = it.url,
-						contentDescription = source,
-						modifier = Modifier.size(20.dp)
-					)
-					is RatingIconProvider.RatingIcon.LocalDrawable -> Image(
-						painter = painterResource(id = it.resId),
-						contentDescription = source,
-						modifier = Modifier.size(20.dp)
-					)
-				}
-				Spacer(modifier = Modifier.width(6.dp))
-			}
+			is RatingIconProvider.RatingIcon.LocalDrawable -> Image(
+				painter = painterResource(id = icon.resId),
+				contentDescription = score.label,
+				modifier = Modifier.size(20.dp)
+			)
+			null -> Text(text = score.label, fontSize = 16.sp, color = Color.White)
 		}
+		Spacer(modifier = Modifier.width(6.dp))
 
 		Text(
-			text = displayText,
+			text = score.value,
 			fontSize = 16.sp,
 			color = Color.White
 		)

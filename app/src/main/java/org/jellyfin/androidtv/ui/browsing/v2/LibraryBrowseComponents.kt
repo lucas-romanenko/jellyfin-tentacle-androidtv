@@ -61,6 +61,7 @@ import org.jellyfin.androidtv.ui.base.Text
 import org.jellyfin.androidtv.ui.base.focusBorderColor
 import org.jellyfin.androidtv.ui.browsing.composable.inforow.InfoRowColors
 import org.jellyfin.androidtv.ui.browsing.composable.inforow.InfoRowCompactRatings
+import org.jellyfin.androidtv.ui.browsing.composable.inforow.titleScores
 import org.jellyfin.androidtv.ui.itemdetail.v2.InfoItemBadge
 import org.jellyfin.androidtv.ui.itemdetail.v2.InfoItemSeparator
 import org.jellyfin.androidtv.ui.itemdetail.v2.InfoItemText
@@ -108,7 +109,7 @@ private fun getTypeBadgeColor(kind: BaseItemKind?): Color = when (kind) {
 }
 
 /**
- * Builds a compact metadata string: "2012  R  1h 30m  ★ 6.9"
+ * Builds a compact metadata string: "IMDb 6.9 • Rotten Tomatoes 94% • 2012 • R • 1h 30m"
  */
 fun buildMetadataString(item: BaseItemDto, context: android.content.Context? = null): String {
 	val parts = mutableListOf<String>()
@@ -116,7 +117,7 @@ fun buildMetadataString(item: BaseItemDto, context: android.content.Context? = n
 	// "Recording · Fri 23 Oct" (or nothing) instead of its year
 	val youTube = item.hasTentacleLabel
 	if (youTube) item.tentacleLabel?.let { parts.add(it) }
-	item.communityRating?.let { parts.add("★ ${String.format("%.1f", it)}") }
+	item.titleScores.forEach { parts.add("${it.label} ${it.value}") }
 	if (!youTube) item.productionYear?.let { parts.add(it.toString()) }
 	if (item.type == BaseItemKind.SERIES) {
 		item.status?.let { parts.add(it) }
@@ -141,7 +142,7 @@ fun buildMetadataString(item: BaseItemDto, context: android.content.Context? = n
 
 /**
  * A poster card for the library grid, matching the Jellyfin web/webOS style.
- * Shows: type badge overlay, poster image, title, year / officialRating / ★ communityRating.
+ * Shows: type badge overlay, poster image, title, IMDb / Rotten Tomatoes / year / officialRating.
  * @param showLabels Whether to show the title and metadata below the poster image.
  */
 @Composable
@@ -278,7 +279,7 @@ fun LibraryPosterCard(
 				overflow = TextOverflow.Ellipsis,
 			)
 
-			// Metadata: year, officialRating, runtime, ★ communityRating
+			// Metadata: IMDb / Rotten Tomatoes, year, officialRating, runtime
 			val context = androidx.compose.ui.platform.LocalContext.current
 			val meta = buildMetadataString(item, context)
 			if (meta.isNotEmpty()) {

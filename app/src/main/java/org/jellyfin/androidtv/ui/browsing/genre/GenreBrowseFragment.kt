@@ -29,6 +29,7 @@ import org.jellyfin.androidtv.databinding.PopupEmptyBinding
 import org.jellyfin.androidtv.preference.FixedLook
 import org.jellyfin.androidtv.preference.UserPreferences
 import org.jellyfin.androidtv.ui.AlphaPickerView
+import org.jellyfin.androidtv.ui.browsing.composable.inforow.titleScores
 import org.jellyfin.androidtv.ui.itemhandling.BaseItemDtoBaseRowItem
 import org.jellyfin.androidtv.ui.itemhandling.BaseRowItem
 import org.jellyfin.androidtv.ui.itemhandling.ItemLauncher
@@ -103,12 +104,12 @@ class GenreBrowseFragment : Fragment() {
 		private const val NUM_COLUMNS = 7
 
 		val SORT_OPTIONS = listOf(
-			GenreItemSortOption("Popularity", ItemSortBy.COMMUNITY_RATING, SortOrder.DESCENDING),
+			GenreItemSortOption("IMDb Rating", ItemSortBy.COMMUNITY_RATING, SortOrder.DESCENDING),
 			GenreItemSortOption("Name (A-Z)", ItemSortBy.SORT_NAME, SortOrder.ASCENDING),
 			GenreItemSortOption("Name (Z-A)", ItemSortBy.SORT_NAME, SortOrder.DESCENDING),
 			GenreItemSortOption("Date Added", ItemSortBy.DATE_CREATED, SortOrder.DESCENDING),
 			GenreItemSortOption("Release Date", ItemSortBy.PREMIERE_DATE, SortOrder.DESCENDING),
-			GenreItemSortOption("Critic Rating", ItemSortBy.CRITIC_RATING, SortOrder.DESCENDING),
+			GenreItemSortOption("Rotten Tomatoes", ItemSortBy.CRITIC_RATING, SortOrder.DESCENDING),
 		)
 	}
 
@@ -322,12 +323,8 @@ class GenreBrowseFragment : Fragment() {
 		if (youTube) item.tentacleLabel?.let { metadataItems.add(it) }
 		else item.productionYear?.let { metadataItems.add(it.toString()) }
 		
-		// Rating (if available)
-		item.communityRating?.let { rating ->
-			if (rating > 0) {
-				metadataItems.add("★ %.1f".format(rating))
-			}
-		}
+		// IMDb and Rotten Tomatoes (movies and series only)
+		item.titleScores.forEach { metadataItems.add("${it.label} ${it.value}") }
 		
 		// Runtime for movies
 		item.runTimeTicks?.let { ticks ->

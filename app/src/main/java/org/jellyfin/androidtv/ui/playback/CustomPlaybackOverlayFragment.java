@@ -484,7 +484,12 @@ public class CustomPlaybackOverlayFragment extends Fragment implements LiveTvGui
 
     @Override
     public boolean onKey(View v, int keyCode, KeyEvent event) {
-        if (isRecentChannelsShowing()) {
+        if (isRecentChannelsShowing() && keyCode == KeyEvent.KEYCODE_MEDIA_STOP) {
+            if (event.getAction() == KeyEvent.ACTION_UP) closePlayer();
+            return true;
+        }
+        // Play and pause work with the recent channels open too
+        if (isRecentChannelsShowing() && !LivePlayerKeys.isPlayPauseKey(keyCode)) {
             // The row handles its own keys (RecentChannelsPanel); one that gets here anyway closes it.
             // On the press: the release of the Down that opened the row comes here too
             if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
@@ -532,6 +537,19 @@ public class CustomPlaybackOverlayFragment extends Fragment implements LiveTvGui
                 return false;
             }
 
+            if (mGuideVisible) {
+                // The focus is in the guide, so the controls' own key listener doesn't get these
+                if (keyCode == KeyEvent.KEYCODE_MEDIA_STOP) {
+                    closePlayer();
+                    return true;
+                }
+                UUID tuneTo = LivePlayerKeys.channelForPlayKey(keyCode, selectedGuideChannelId(), playingChannelId());
+                if (tuneTo != null) {
+                    switchChannel(tuneTo);
+                    return true;
+                }
+            }
+
             PlaybackController playbackController = playbackControllerContainer.getValue().getPlaybackController();
 
             if (playbackController != null) {
@@ -563,6 +581,12 @@ public class CustomPlaybackOverlayFragment extends Fragment implements LiveTvGui
         }
 
         return false;
+    }
+
+    /** The channel whose name or programme has the focus in the guide over the picture; null when there is none. */
+    private UUID selectedGuideChannelId() {
+        if (mSelectedProgramView instanceof GuideChannelHeader) return ((GuideChannelHeader) mSelectedProgramView).getChannel().getId();
+        return mSelectedProgram != null ? mSelectedProgram.getChannelId() : null;
     }
 
     public void refreshFavorite(UUID channelId) {
@@ -669,7 +693,7 @@ public class CustomPlaybackOverlayFragment extends Fragment implements LiveTvGui
                     }
                 }
 
-                if (playbackControllerContainer.getValue().getPlaybackController().isLiveTv() && keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_BUTTON_Y) {
+                if (LivePlayerKeys.opensLiveGuide(keyCode, playbackControllerContainer.getValue().getPlaybackController().isLiveTv())) {
                     showGuide();
                     return true;
                 }

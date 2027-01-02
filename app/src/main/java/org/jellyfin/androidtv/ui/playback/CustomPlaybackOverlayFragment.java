@@ -500,6 +500,8 @@ public class CustomPlaybackOverlayFragment extends Fragment implements LiveTvGui
         }
         if (event.isLongPress()) {
             if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
+                if (!mGuideVisible)
+                    return true; // the closed guide keeps its last cell; OK isn't for it
                 if (mSelectedProgramView instanceof ProgramGridCell)
                     showProgramOptions();
                 else if (mSelectedProgramView instanceof GuideChannelHeader)
@@ -522,7 +524,7 @@ public class CustomPlaybackOverlayFragment extends Fragment implements LiveTvGui
                         else
                             showProgramOptions();
                         return true;
-                    } else if (mSelectedProgramView instanceof GuideChannelHeader) {
+                    } else if (mGuideVisible && mSelectedProgramView instanceof GuideChannelHeader) {
                         switchChannel(((GuideChannelHeader) mSelectedProgramView).getChannel().getId(), false);
                         return true;
                     }
@@ -1493,6 +1495,15 @@ public class CustomPlaybackOverlayFragment extends Fragment implements LiveTvGui
     public void toggleRecording(BaseItemDto item) {
         final BaseItemDto program = item.getCurrentProgram();
 
+        // Stayed on the channel past the end of the programme: act on the one that is on now
+        if (program != null && ProgramOnNowKt.hasEnded(program.getEndDate(), LocalDateTime.now())) {
+            CustomPlaybackOverlayFragmentHelperKt.withProgramOnNow(this, item.getId(), this::toggleProgramRecording);
+        } else {
+            toggleProgramRecording(program);
+        }
+    }
+
+    private void toggleProgramRecording(BaseItemDto program) {
         if (program != null) {
             if (program.getTimerId() != null) {
                 // cancel

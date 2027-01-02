@@ -6,6 +6,7 @@ import static org.koin.java.KoinJavaComponent.inject;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.os.Handler;
+import android.os.SystemClock;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -122,6 +123,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
 
     private LocalDateTime mCurrentProgramEnd = null;
     private LocalDateTime mCurrentProgramStart = null;
+    private long mLastProgramReadMs = -60_000;
     private long mCurrentTranscodeStartTime;
     private boolean isLiveTv = false;
     // A recording still recording, played from its start (#239, GrowingRecording.kt)
@@ -1537,7 +1539,8 @@ public class PlaybackController implements PlaybackControllerNotifiable {
         syncPlayManager.getValue().onAppPause();
     }
 
-    private void resetPlayerErrors() {
+    /** Another title or channel: what went wrong with the one before says nothing about it. */
+    public void resetPlayerErrors() {
         playbackRetries = 0;
         progressSinceError = false;
         liveReprepareTried = false;
@@ -1835,6 +1838,18 @@ public class PlaybackController implements PlaybackControllerNotifiable {
         }
     }
 
+    /**
+     * The channel's programme as of now. Read at the tune and after a recording was set; once it has
+     * ended, it is read again from the progress loop, at most once a minute (the guide may have a gap).
+     */
+    private void followTvProgram() {
+        if (!isLiveTv || !ProgramOnNowKt.hasEnded(mCurrentProgramEnd, LocalDateTime.now())) return;
+        long now = SystemClock.elapsedRealtime();
+        if (now - mLastProgramReadMs < 60_000) return;
+        mLastProgramReadMs = now;
+        updateTvProgramInfo();
+    }
+
     private long getRealTimeProgress() {
         if (mCurrentProgramStart != null) {
             return Duration.between(mCurrentProgramStart, LocalDateTime.now()).toMillis();
@@ -1856,6 +1871,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
             @Override
             public void run() {
                 if (isPlaying()) {
+                    followTvProgram();
                     refreshCurrentPosition();
                     long currentTime = isLiveTv ? getTimeShiftedProgress() : mCurrentPosition;
 

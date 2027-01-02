@@ -24,6 +24,15 @@ import timber.log.Timber
 import java.util.UUID
 import kotlin.random.Random
 
+/** What a shuffle picks from: a library's own kind, else the person's choice (films, shows or both). */
+internal fun shuffleItemTypes(contentType: String, libraryCollectionType: CollectionType?): Set<BaseItemKind> = when {
+	libraryCollectionType == CollectionType.MOVIES -> setOf(BaseItemKind.MOVIE)
+	libraryCollectionType == CollectionType.TVSHOWS -> setOf(BaseItemKind.SERIES)
+	contentType == "movies" -> setOf(BaseItemKind.MOVIE)
+	contentType == "tv" -> setOf(BaseItemKind.SERIES)
+	else -> setOf(BaseItemKind.MOVIE, BaseItemKind.SERIES)
+}
+
 /**
  * Centralized manager for shuffle functionality.
  * Handles loading state, debouncing, user feedback, and client-side random selection.
@@ -115,7 +124,7 @@ class ShuffleManager(
 		try {
 			_isShuffling.value = true
 
-			val includeTypes = determineIncludeTypes(contentType, libraryCollectionType)
+			val includeTypes = shuffleItemTypes(contentType, libraryCollectionType)
 			val targetApi = if (serverId != null) {
 				apiClientFactory.getApiClientForServer(serverId) ?: api
 			} else {
@@ -151,19 +160,6 @@ class ShuffleManager(
 		} finally {
 			_isShuffling.value = false
 			shuffleMutex.unlock()
-		}
-	}
-
-	private fun determineIncludeTypes(
-		contentType: String,
-		libraryCollectionType: CollectionType?
-	): Set<BaseItemKind> {
-		return when {
-			libraryCollectionType == CollectionType.MOVIES -> setOf(BaseItemKind.MOVIE)
-			libraryCollectionType == CollectionType.TVSHOWS -> setOf(BaseItemKind.SERIES)
-			contentType == "movies" -> setOf(BaseItemKind.MOVIE)
-			contentType == "tv" -> setOf(BaseItemKind.SERIES)
-			else -> setOf(BaseItemKind.MOVIE, BaseItemKind.SERIES)
 		}
 	}
 

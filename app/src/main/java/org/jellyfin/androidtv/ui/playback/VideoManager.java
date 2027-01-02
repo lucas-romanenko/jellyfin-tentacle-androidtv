@@ -20,14 +20,12 @@ import androidx.annotation.OptIn;
 import androidx.core.graphics.TypefaceCompat;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
-import androidx.media3.common.Format;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.Player;
 import androidx.media3.common.Timeline;
-import androidx.media3.common.TrackGroup;
 import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.common.Tracks;
@@ -63,7 +61,8 @@ import org.koin.java.KoinJavaComponent;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Optional;
+import java.util.Map;
+import java.util.TreeMap;
 
 import timber.log.Timber;
 
@@ -559,157 +558,58 @@ public class VideoManager {
         }
     }
 
-    private int offsetStreamIndex(int index, boolean adjustByAdding, @Nullable List<org.jellyfin.sdk.model.api.MediaStream> allStreams) {
-        if (index < 0 || allStreams == null)
-            return -1;
-
-        // translate player track index to/from Jellyfin MediaStream index to account for external tracks
-        // being in the MediaStream tracks list but not in a player's track list
-        //
-        // use adjustByAdding=true to translate player-id -> MediaStream-id, false for the other direction
-        //
-        // use indexStartsAtOne=true when the player's tracks list uses indexes/IDs starting at 1
-        // MediaStream indexes/IDs start at 0
-
-        for (org.jellyfin.sdk.model.api.MediaStream stream : allStreams) {
-            if (!stream.isExternal())
-                break;
-            index += adjustByAdding ? 1 : -1;
+    /** The player's audio tracks by their number in the file, empty when one has none (an HLS stream names them). */
+    private Map<Integer, Tracks.Group> getAudioGroups() {
+        Map<Integer, Tracks.Group> groups = new TreeMap<>();
+        for (Tracks.Group group : mExoPlayer.getCurrentTracks().getGroups()) {
+            if (group.getType() != C.TRACK_TYPE_AUDIO) continue;
+            String id = group.getMediaTrackGroup().id;
+            Integer number = AudioTracks.playerTrackNumber(id);
+            if (number == null) {
+                Timber.d("audio group [%s] has no number", id);
+                return Collections.emptyMap();
+            }
+            groups.put(number, group);
         }
-
-        return index < 0 || index > allStreams.size() ? -1 : index;
+        return groups;
     }
 
-    public int getExoPlayerTrack(@Nullable org.jellyfin.sdk.model.api.MediaStreamType streamType, @Nullable List<org.jellyfin.sdk.model.api.MediaStream> allStreams) {
-        if (!isInitialized() || streamType == null || allStreams == null)
-            return -1;
-        if (streamType != org.jellyfin.sdk.model.api.MediaStreamType.SUBTITLE && streamType != org.jellyfin.sdk.model.api.MediaStreamType.AUDIO)
-            return -1;
+    /** The number {@code streams} gives the audio track that is playing (AudioTracks.kt), -1 when it can't be told. */
+    public int getExoPlayerAudioTrack(@Nullable List<MediaStream> streams) {
+        if (!isInitialized() || streams == null) return -1;
 
-        int chosenTrackType = streamType == org.jellyfin.sdk.model.api.MediaStreamType.SUBTITLE ? C.TRACK_TYPE_TEXT : C.TRACK_TYPE_AUDIO;
-
-        int matchedIndex = -2;
-        Tracks exoTracks = mExoPlayer.getCurrentTracks();
-        for (Tracks.Group groupInfo : exoTracks.getGroups()) {
-            if (matchedIndex > -2)
-                break;
-            // Group level information.
-            @C.TrackType int trackType = groupInfo.getType();
-            TrackGroup group = groupInfo.getMediaTrackGroup();
-            for (int i = 0; i < group.length; i++) {
-                if (trackType == chosenTrackType) {
-                    if (groupInfo.isTrackSelected(i)) {
-                        // we found the track, set to -1 first to handle failed int parsing
-                        matchedIndex = -1;
-                        int id;
-                        try {
-                            if (group.id.contains(":")) {
-                                id = Integer.parseInt(group.id.split(":")[1]);
-                            } else {
-                                id = Integer.parseInt(group.id);
-                            }
-                        } catch (NumberFormatException e) {
-                            Timber.w("failed to parse group ID [%s]", group.id);
-                            break;
-                        }
-                        matchedIndex = id;
-                        break;
-                    }
-                }
-            }
+        Map<Integer, Tracks.Group> groups = getAudioGroups();
+        for (Map.Entry<Integer, Tracks.Group> entry : groups.entrySet()) {
+            if (!entry.getValue().isSelected()) continue;
+            Integer index = AudioTracks.jellyfinAudioIndex(streams, entry.getKey(), groups.keySet());
+            return index != null ? index : -1;
         }
-
-        // offset the stream index to account for external streams
-        int exoTrackID = offsetStreamIndex(matchedIndex, true, allStreams);
-        if (exoTrackID < 0)
-            return -1;
-
-        Timber.d("re-retrieved exoplayer track index %s", exoTrackID);
-        return exoTrackID;
+        return -1;
     }
 
-    public boolean setExoPlayerTrack(int index, @Nullable org.jellyfin.sdk.model.api.MediaStreamType streamType, @Nullable List<org.jellyfin.sdk.model.api.MediaStream> allStreams) {
-        if (!isInitialized() || allStreams == null || allStreams.isEmpty() || streamType != org.jellyfin.sdk.model.api.MediaStreamType.SUBTITLE && streamType != org.jellyfin.sdk.model.api.MediaStreamType.AUDIO)
-            return false;
+    /**
+     * Play the audio track that {@code streams} numbers {@code index}, without opening the stream again.
+     *
+     * @return false when the player doesn't have that track or can't play it
+     */
+    public boolean setExoPlayerAudioTrack(int index, @Nullable List<MediaStream> streams) {
+        if (!isInitialized() || streams == null) return false;
 
-        int chosenTrackType = streamType == org.jellyfin.sdk.model.api.MediaStreamType.SUBTITLE ? C.TRACK_TYPE_TEXT : C.TRACK_TYPE_AUDIO;
-
-        // Make sure the index is present
-        Optional<MediaStream> candidateOptional = allStreams.stream().filter(stream -> stream.getIndex() == index && !stream.isExternal() && stream.getType() == streamType).findFirst();
-        if (!candidateOptional.isPresent()) return false;
-
-        int exoTrackID = offsetStreamIndex(index, false, allStreams);
-        if (exoTrackID < 0)
-            return false;
-
-        // print the streams for debugging
-        for (MediaStream stream : allStreams) {
-            Timber.d("MediaStream track %s type %s label %s codec %s isExternal %s", stream.getIndex(), stream.getType(), stream.getTitle(), stream.getCodec(), stream.isExternal());
-        }
-
-        // design choices for exoplayer track selection overrides:
-        // * build upon the prior parameters so we can mix overrides of different track types without erasing priors
-        //
-        // * for subtitles (not currently used) - use setDisabledTrackTypes to disable or enable exoplayer handing subtitles
-        //   if we want most formats to be handled by the external subtitle handler (which has adjustable size, background), we leave sub track selection disabled
-        //   if we decide to use exoplayer to render a specific subtitle format, allow subtitle track selection and restrict selection to the chosen group
-
-        Tracks exoTracks = mExoPlayer.getCurrentTracks();
-        TrackGroup matchedGroup = null;
-        for (Tracks.Group groupInfo : exoTracks.getGroups()) {
-            // Group level information.
-            @C.TrackType int trackType = groupInfo.getType();
-            TrackGroup group = groupInfo.getMediaTrackGroup();
-            for (int i = 0; i < group.length; i++) {
-                // Individual track information.
-                boolean isSupported = groupInfo.isTrackSupported(i);
-                boolean isSelected = groupInfo.isTrackSelected(i);
-                Format trackFormat = group.getFormat(i);
-
-                Timber.i("track %s group %s/%s trackType %s label %s mime %s isSelected %s isSupported %s",
-                        trackFormat.id, i + 1, group.length, trackType, trackFormat.label, trackFormat.sampleMimeType, isSelected, isSupported);
-
-                if (trackType != chosenTrackType)
-                    continue;
-
-                int id;
-                try {
-                    if (group.id.contains(":")) {
-                        id = Integer.parseInt(group.id.split(":")[1]);
-                    } else {
-                        id = Integer.parseInt(group.id);
-                    }
-                    if (id != exoTrackID)
-                        continue;
-                } catch (NumberFormatException e) {
-                    Timber.w("failed to parse group ID [%s]", group.id);
-                    continue;
-                }
-
-                if (!groupInfo.isTrackSupported(i)) {
-                    Timber.d("track is not compatible");
-                    return false;
-                }
-
-                if (groupInfo.isTrackSelected(i)) {
-                    Timber.d("track is already selected");
-                    return true;
-                }
-
-                Timber.i("matched exoplayer track %s to mediaStream track %s", trackFormat.id, index);
-                matchedGroup = group;
-            }
-        }
-
-        if (matchedGroup == null)
-            return false;
+        Map<Integer, Tracks.Group> groups = getAudioGroups();
+        Integer number = AudioTracks.playerAudioNumber(streams, index, groups.keySet());
+        Tracks.Group group = number != null ? groups.get(number) : null;
+        Timber.i("audio track %s is %s of the player's %s, supported %s, selected %s", index, number, groups.keySet(),
+                group != null && group.isSupported(), group != null && group.isSelected());
+        if (group == null || !group.isSupported()) return false;
+        if (group.isSelected()) return true;
 
         try {
-            TrackSelectionParameters.Builder mExoPlayerSelectionParams = mExoPlayer.getTrackSelectionParameters().buildUpon();
-            mExoPlayerSelectionParams.setOverrideForType(new TrackSelectionOverride(matchedGroup, 0));
-            mExoPlayer.setTrackSelectionParameters(mExoPlayerSelectionParams.build());
+            // build upon the prior parameters so the overrides of other track types stay
+            mExoPlayer.setTrackSelectionParameters(mExoPlayer.getTrackSelectionParameters().buildUpon()
+                    .setOverrideForType(new TrackSelectionOverride(group.getMediaTrackGroup(), 0))
+                    .build());
         } catch (Exception e) {
-            Timber.w("Error setting track selection");
+            Timber.w(e, "Error setting track selection");
             return false;
         }
         return true;

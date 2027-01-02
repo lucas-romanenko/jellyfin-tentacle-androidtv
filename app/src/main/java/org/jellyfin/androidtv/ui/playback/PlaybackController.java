@@ -817,23 +817,28 @@ public class PlaybackController implements PlaybackControllerNotifiable {
         String itemIdString = UUIDSerializerKt.toUUIDOrNull(item.getId().toString()).toString();
         Integer preSelectedAudio = trackSelector.getValue().getSelectedAudioTrack(itemIdString);
         Integer preSelectedSubtitle = trackSelector.getValue().getSelectedSubtitleTrack(itemIdString);
+        String preSelectedMediaSource = trackSelector.getValue().getSelectedMediaSource(itemIdString);
         
         if (mCurrentOptions != null) {
             internalOptions.setSubtitleStreamIndex(mCurrentOptions.getSubtitleStreamIndex());
             internalOptions.setAudioStreamIndex(mCurrentOptions.getAudioStreamIndex());
+            internalOptions.setAudioStreamIndexFrom(mCurrentOptions.getAudioStreamIndexFrom());
         }
-        
+
+        MediaSourceInfo knownSource = getCurrentMediaSource();
+        List<MediaStream> knownStreams = knownSource != null ? knownSource.getMediaStreams() : null;
         if (preSelectedAudio != null && preSelectedAudio >= 0) {
             Timber.i("Applying pre-selected audio track: %d", preSelectedAudio);
             internalOptions.setAudioStreamIndex(preSelectedAudio);
-        } else if (forcedAudioLanguage != null) {
-            MediaSourceInfo currentMediaSource = getCurrentMediaSource();
-            if (currentMediaSource != null && currentMediaSource.getMediaStreams() != null) {
-                for (MediaStream stream : currentMediaSource.getMediaStreams()) {
-                    if (stream.getType() == MediaStreamType.AUDIO && forcedAudioLanguage.equals(stream.getLanguage())) {
-                        internalOptions.setAudioStreamIndex(stream.getIndex());
-                        break;
-                    }
+            // Numbered by the version picked with it, if one was
+            List<MediaStream> versionStreams = AudioTracks.streamsOfVersion(item.getMediaSources(), preSelectedMediaSource);
+            internalOptions.setAudioStreamIndexFrom(versionStreams != null ? versionStreams : knownStreams);
+        } else if (forcedAudioLanguage != null && knownStreams != null) {
+            for (MediaStream stream : knownStreams) {
+                if (stream.getType() == MediaStreamType.AUDIO && forcedAudioLanguage.equals(stream.getLanguage())) {
+                    internalOptions.setAudioStreamIndex(stream.getIndex());
+                    internalOptions.setAudioStreamIndexFrom(knownStreams);
+                    break;
                 }
             }
         }
@@ -846,7 +851,6 @@ public class PlaybackController implements PlaybackControllerNotifiable {
         }
         if (preSelectedSubtitle != null || (forcedSubtitleIndex != null && !reopenNotPicked)) subtitlePickedFor = item.getId();
         
-        String preSelectedMediaSource = trackSelector.getValue().getSelectedMediaSource(itemIdString);
         if (preSelectedMediaSource != null) {
             Timber.i("Applying pre-selected media source: %s", preSelectedMediaSource);
             internalOptions.setMediaSourceId(preSelectedMediaSource);
@@ -928,6 +932,23 @@ public class PlaybackController implements PlaybackControllerNotifiable {
                         internalOptions.setSubtitleStreamIndex(-1);
                         playInternal(item, position, internalOptions);
                         return;
+                    }
+                    // The audio track was picked from the list the app had; a subtitle that arrived next to
+                    // the file since then moved its number. The server took its own choice for a number that
+                    // is no sound, so ask again once with the right one, unless that is what it took.
+                    Integer askedAudio = internalOptions.getAudioStreamIndex();
+                    if (askedAudio != null) {
+                        List<MediaStream> answeredStreams = internalResponse.getMediaSource().getMediaStreams();
+                        Integer audio = AudioTracks.audioIndexIn(answeredStreams, askedAudio, internalOptions.getAudioStreamIndexFrom());
+                        internalOptions.setAudioStreamIndex(audio);
+                        internalOptions.setAudioStreamIndexFrom(answeredStreams);
+                        if (!askedAudio.equals(audio)) {
+                            Timber.i("Audio track %d is %d in this answer, which plays %d", askedAudio, audio, internalResponse.getMediaSource().getDefaultAudioStreamIndex());
+                            if (audio != null && !audio.equals(internalResponse.getMediaSource().getDefaultAudioStreamIndex())) {
+                                playInternal(item, position, internalOptions);
+                                return;
+                            }
+                        }
                     }
                     // Reopened for a subtitle Tentacle added (#251): this answer numbers the streams
                     // on its own; ask again once with its index for that language if it differs
@@ -1031,6 +1052,7 @@ public class PlaybackController implements PlaybackControllerNotifiable {
 
         Integer preSelectedAudioIndex = mCurrentOptions.getAudioStreamIndex();
         mCurrentOptions.setAudioStreamIndex(null);
+        mCurrentOptions.setAudioStreamIndexFrom(response.getMediaSource().getMediaStreams());
 
         mStartPosition = position;
         mCurrentStreamInfo = response;
@@ -1191,8 +1213,8 @@ public class PlaybackController implements PlaybackControllerNotifiable {
             currIndex = mCurrentOptions.getAudioStreamIndex();
         } else if (isTranscoding() && getCurrentMediaSource() != null && getCurrentMediaSource().getDefaultAudioStreamIndex() != null) {
             currIndex = getCurrentMediaSource().getDefaultAudioStreamIndex();
-        } else if (hasInitializedVideoManager() && !isTranscoding()) {
-            currIndex = mVideoManager.getExoPlayerTrack(MediaStreamType.AUDIO, getCurrentlyPlayingItem().getMediaStreams());
+        } else if (hasInitializedVideoManager() && !isTranscoding() && getCurrentMediaSource() != null) {
+            currIndex = mVideoManager.getExoPlayerAudioTrack(getCurrentMediaSource().getMediaStreams());
         }
         return currIndex;
     }
@@ -1250,18 +1272,26 @@ public class PlaybackController implements PlaybackControllerNotifiable {
     }
 
     public void switchAudioStream(int index) {
+        switchAudioStream(index, true);
+    }
+
+    /**
+     * @param mayReopen open the stream again, with that track, when the player can't switch to it
+     *                  by itself (the server converts, and sends one track only)
+     */
+    private void switchAudioStream(int index, boolean mayReopen) {
         if (!(isPlaying() || isPaused()) || index < 0)
             return;
 
         MediaSourceInfo currentMediaSource = getCurrentMediaSource();
-        if (currentMediaSource == null
-                || currentMediaSource.getMediaStreams() == null
-                || index >= currentMediaSource.getMediaStreams().size()) {
+        MediaStream track = currentMediaSource != null ? AudioTracks.audioTrack(currentMediaSource.getMediaStreams(), index) : null;
+        if (track == null) {
+            Timber.w("No audio track %s in this source", index);
             return;
         }
 
         String lastAudioIsoCode = videoQueueManager.getValue().getLastPlayedAudioLanguageIsoCode();
-        String currentAudioIsoCode = currentMediaSource.getMediaStreams().get(index).getLanguage();
+        String currentAudioIsoCode = track.getLanguage();
 
         if (currentAudioIsoCode != null
                 && (lastAudioIsoCode == null || !lastAudioIsoCode.equals(currentAudioIsoCode))) {
@@ -1284,9 +1314,11 @@ public class PlaybackController implements PlaybackControllerNotifiable {
         // get current timestamp first
         refreshCurrentPosition();
 
-        if (!isTranscoding() && mVideoManager.setExoPlayerTrack(index, MediaStreamType.AUDIO, currentMediaSource.getMediaStreams())) {
+        if (!isTranscoding() && mVideoManager.setExoPlayerAudioTrack(index, currentMediaSource.getMediaStreams())) {
             mCurrentOptions.setMediaSourceId(currentMediaSource.getId());
             mCurrentOptions.setAudioStreamIndex(index);
+        } else if (!mayReopen) {
+            Timber.i("audio track %s isn't in this stream, which plays %s: kept", index, currAudioIndex);
         } else {
             startSpinner();
             mCurrentOptions.setMediaSourceId(currentMediaSource.getId());
@@ -2059,10 +2091,12 @@ public class PlaybackController implements PlaybackControllerNotifiable {
                 // "apply" the track, and the restarted stream reports -1 again: it restarted every
                 // few seconds and never played. Switch in place if possible, otherwise keep playing.
                 MediaSourceInfo source = getCurrentMediaSource();
-                if (source != null) mVideoManager.setExoPlayerTrack(eligibleAudioTrack, MediaStreamType.AUDIO, source.getMediaStreams());
+                if (source != null) mVideoManager.setExoPlayerAudioTrack(eligibleAudioTrack, source.getMediaStreams());
                 mCurrentOptions.setAudioStreamIndex(eligibleAudioTrack);
             } else {
-                switchAudioStream(eligibleAudioTrack);
+                // The server chose this stream for this very track (the one asked for, or its own
+                // default): opening it again brings the same one, and the title restarted for ever.
+                switchAudioStream(eligibleAudioTrack, false);
             }
         }
 

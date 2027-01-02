@@ -503,14 +503,16 @@ public class VideoManager {
     }
 
     public void setMediaStreamInfo(ApiClient api, StreamInfo streamInfo) {
-        setMediaStreamInfo(api, streamInfo, false);
+        setMediaStreamInfo(api, streamInfo, 0);
     }
 
     /**
-     * @param fromStart start at the beginning of the stream's window, not at its live edge: a
-     *                  recording still recording is a live (EVENT) playlist from 0:00 (#239)
+     * @param startMs open the stream at this position, 0 for the player's own default. A resumed
+     *                title then loads (and a converted one is encoded) from there, not from 0:00
+     *                first. 1 for the beginning of a live playlist's window instead of its live
+     *                edge: a recording still recording is a live (EVENT) playlist from 0:00 (#239)
      */
-    public void setMediaStreamInfo(ApiClient api, StreamInfo streamInfo, boolean fromStart) {
+    public void setMediaStreamInfo(ApiClient api, StreamInfo streamInfo, long startMs) {
         mLastPlayerError = null;
         String path = streamInfo.getMediaUrl();
         if (path == null) {
@@ -550,7 +552,7 @@ public class VideoManager {
             // 1 ms, not 0: Media3's MaskingMediaSource takes a start of 0 for "the default
             // position", which on a live playlist is its live edge (3:42 into a 13 min recording
             // on the Sony, 30 Oct)
-            if (fromStart) mExoPlayer.setMediaItem(mediaItem, 1);
+            if (startMs > 0) mExoPlayer.setMediaItem(mediaItem, startMs);
             else mExoPlayer.setMediaItem(mediaItem);
             mExoPlayer.prepare();
         } catch (IllegalStateException e) {

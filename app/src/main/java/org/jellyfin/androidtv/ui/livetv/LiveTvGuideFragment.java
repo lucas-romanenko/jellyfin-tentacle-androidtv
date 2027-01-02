@@ -114,6 +114,9 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
     private boolean mFirstScreenLogged = false;
     // After Favorites / All, focus stays on the toggle instead of jumping into the grid
     private boolean mKeepHeaderFocus = false;
+    // Another day was chosen in the top row: the rows come back at the channel one was on
+    private boolean mKeepRowForDay = false;
+    private GuideBackToTop mBackToTop;
 
     BaseItemDto mSelectedProgram;
     // The live preview in the header's box (GuidePreview)
@@ -274,7 +277,8 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
         // Back in the grid: the top row first (the switch shown), as on Home; Back again leaves
-        new GuideBackToTop(this, this::isInGrid, () -> mView == GuideView.ALL ? mViewAll : mViewFavorites).attach(view);
+        mBackToTop = new GuideBackToTop(this, this::isInGrid, this::shownViewButton);
+        mBackToTop.attach(view);
         // Added after it, so while picking channels for multi-view Back cancels the pick first
         mMultiView.attach(getViewLifecycleOwner());
         // A known Live TV problem, in the server's words (Tentacle FamilyStatus), read while the
@@ -508,6 +512,7 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
             chip.setSelected(day.equals(shown));
             chip.setOnClickListener(v -> {
                 mKeepHeaderFocus = true;
+                mKeepRowForDay = true;
                 pageGuideTo(day.equals(LocalDate.now()) ? LocalDateTime.now() : day.atStartOfDay());
             });
             mDays.addView(chip);
@@ -646,7 +651,10 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
     private boolean onKeyUp(int keyCode, KeyEvent event) {
         switch (keyCode) {
             case KeyEvent.KEYCODE_MENU:
-                // The same menu as a long press of OK (the guide's filters are gone, #-menus)
+                // The same menu as a long press of OK (the guide's filters are gone, #-menus). From the
+                // top row it would be the menu of the programme left below, out of focus
+                View menuFor = requireActivity().getCurrentFocus();
+                if (menuFor == null || !isInGrid(menuFor)) return false;
                 showFocusedMenu();
                 return true;
             case KeyEvent.KEYCODE_ENTER:
@@ -691,10 +699,10 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
                     mMultiView.start();
                     return true;
                 }
-                if (mSelectedProgram != null
-                        && mSelectedProgram.getChannelId() != null) {
+                UUID selected = selectedChannelId();
+                if (selected != null) {
                     // tune to the current channel
-                    playbackHelper.getValue().retrieveAndPlay(mSelectedProgram.getChannelId(), false, requireContext());
+                    playbackHelper.getValue().retrieveAndPlay(selected, false, requireContext());
                     return true;
                 }
 
@@ -708,12 +716,11 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
                 }
                 break;
             case KeyEvent.KEYCODE_DPAD_LEFT:
-                if (requireActivity().getCurrentFocus() instanceof ProgramGridCell
+                // Left from a row's first programme goes to the channel's name: the row ends there
+                if (requireActivity().getCurrentFocus() instanceof GuideChannelHeader
                         && mSelectedProgramView != null
                         && mSelectedProgramView == mRowEndPressedOn
-                        && ((ProgramGridCell)mSelectedProgramView).isFirst()
-                        && mSelectedProgram.getStartDate().isAfter(LocalDateTime.now())) {
-                    focusAtEnd = true;
+                        && mCurrentGuideStart.isAfter(LocalDateTime.now())) {
                     requestGuidePage(mCurrentGuideStart.minusHours(getGuideHours()));
                 }
                 break;
@@ -729,6 +736,8 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
                 .setPositiveButton(R.string.lbl_yes, new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
+                        // Back in time: to the end of the hours that come
+                        focusAtEnd = startTime.isBefore(mCurrentGuideStart);
                         pageGuideTo(startTime);
                     }
                 })
@@ -741,9 +750,8 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
         if (startTime.isBefore(LocalDateTime.now())) startTime = GuideModel.guideStartFor(LocalDateTime.now());
         Timber.i("page to %s", startTime);
         TvManager.forceReload(); // don't allow cache
-        if (mSelectedProgram != null) {
-            mFirstFocusChannelId = mSelectedProgram.getChannelId();
-        }
+        UUID selected = selectedChannelId();
+        if (selected != null) mFirstFocusChannelId = selected;
         fillTimeLine(startTime, getGuideHours());
         loadProgramData();
     }
@@ -775,6 +783,12 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
             end = mAllChannels.size();
         }
 
+        // The page before, asked for with its row on top: back next to where one was, not at its first channel
+        View focus = getActivity() != null ? getActivity().getCurrentFocus() : null;
+        if (focus instanceof GuidePagingButton && start < mCurrentDisplayChannelStartNdx && end > start) {
+            mFirstFocusChannelId = mAllChannels.get(Math.min(end, mCurrentDisplayChannelStartNdx) - 1).getId();
+        }
+
         if (mFilters.any()) {
             // if we are filtered, then we need to get programs for all channels
             mCurrentDisplayChannelStartNdx = 0;
@@ -793,6 +807,11 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
         // A page still going on screen stops here: its rows are about to be replaced
         if (mDisplayProgramsTask != null) mDisplayProgramsTask.cancel(true);
         mRowsAdding = false;
+        // The focus goes with the rows, and lands on the first button (Favorites) by itself: an
+        // impatient second OK then switched the list, for good. The button of the list shown does nothing.
+        View focus = getActivity() != null ? getActivity().getCurrentFocus() : null;
+        View button = shownViewButton();
+        if (focus != null && isInGrid(focus) && button != null && button.isShown()) button.requestFocus();
         mProgramRows.removeAllViews();
         mChannels.removeAllViews();
         mChannelStatus.setText("");
@@ -1064,6 +1083,8 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
                 final View fallback = firstFocusView;
                 mProgramRows.post(() -> ensureFocus(fallback));
             }
+            if (mKeepRowForDay && focusChannelFound && firstFocusView != null) keepRow(firstFocusView);
+            mKeepRowForDay = false;
             mKeepHeaderFocus = false;
 
             onFirstScreen(displayedChannels);
@@ -1078,6 +1099,26 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
                 if (mLiveUpdates != null) mLiveUpdates.relist();
             }
         }
+    }
+
+    /** The row in view again, and the press down from the top row goes to it. */
+    private void keepRow(final View row) {
+        if (mBackToTop != null) mBackToTop.returnTo(onNowIn(row));
+        mProgramRows.post(() -> {
+            if (!isAdded() || mProgramVScroller == null || !row.isAttachedToWindow()) return;
+            mProgramVScroller.scrollTo(0, Math.max(0, row.getTop() - (mProgramVScroller.getHeight() - row.getHeight()) / 2));
+        });
+    }
+
+    /** The button of the list on screen (Favorites or All). */
+    private View shownViewButton() {
+        return mView == GuideView.ALL ? mViewAll : mViewFavorites;
+    }
+
+    /** The channel whose name or programme has the focus; null when there is none. */
+    private UUID selectedChannelId() {
+        if (mSelectedProgramView instanceof GuideChannelHeader) return ((GuideChannelHeader) mSelectedProgramView).getChannel().getId();
+        return mSelectedProgram != null ? mSelectedProgram.getChannelId() : null;
     }
 
     /** Focus on [fallback] (the page's first or last-watched channel) when nothing in the guide has it. */
@@ -1933,6 +1974,9 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
             mHandler.removeCallbacks(detailUpdateTask);
             mHandler.postDelayed(detailUpdateTask, 500);
         } else if (mSelectedProgramView instanceof GuideChannelHeader) {
+            // What the channel shows now, or at the start of the hours shown when they are later ones
+            LocalDateTime now = LocalDateTime.now();
+            LocalDateTime at = mCurrentGuideStart.isAfter(now) ? mCurrentGuideStart : now;
             for (int i = 0; i < mChannels.getChildCount(); i++) {
                 if (mSelectedProgramView == mChannels.getChildAt(i)) {
                     LinearLayout programRow = (LinearLayout)mProgramRows.getChildAt(i);
@@ -1940,7 +1984,7 @@ public class LiveTvGuideFragment extends Fragment implements LiveTvGuide, View.O
                         return;
                     for (int ii = 0; ii < programRow.getChildCount(); ii++) {
                         ProgramGridCell prog = (ProgramGridCell)programRow.getChildAt(ii);
-                        if (prog.getProgram() != null && prog.getProgram().getStartDate().isBefore(LocalDateTime.now()) && prog.getProgram().getEndDate().isAfter(LocalDateTime.now())) {
+                        if (prog.getProgram() != null && !prog.getProgram().getStartDate().isAfter(at) && prog.getProgram().getEndDate().isAfter(at)) {
                             mSelectedProgram = prog.getProgram();
                             if (mSelectedProgram != null) {
                                 mHandler.removeCallbacks(detailUpdateTask);

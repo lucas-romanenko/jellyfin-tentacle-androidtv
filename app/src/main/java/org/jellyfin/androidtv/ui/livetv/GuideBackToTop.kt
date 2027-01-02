@@ -22,6 +22,11 @@ class GuideBackToTop(
 ) {
 	private var gridReturn: WeakReference<View>? = null
 
+	/** The next press down from the top row goes to [cell] (its row was built again meanwhile). */
+	fun returnTo(cell: View) {
+		gridReturn = WeakReference(cell)
+	}
+
 	fun attach(root: View) {
 		val owner = fragment.viewLifecycleOwner
 		fragment.requireActivity().onBackPressedDispatcher.addCallback(owner, object : OnBackPressedCallback(true) {

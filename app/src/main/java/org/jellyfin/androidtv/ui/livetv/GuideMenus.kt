@@ -76,6 +76,7 @@ fun guideProgrammeChoices(
 	seriesTimerId: String?,
 	isSeries: Boolean,
 	catchUpDays: Int? = null,
+	hasProgramme: Boolean = true,
 ): List<GuideProgrammeChoice> = buildList {
 	val onNow = start != null && end != null && !start.isAfter(now) && end.isAfter(now)
 	val ended = end != null && !end.isAfter(now)
@@ -87,6 +88,8 @@ fun guideProgrammeChoices(
 		if (replays && ended && end!!.isAfter(now.minusDays(catchUpDays!!.toLong()))) add(GuideProgrammeChoice.PLAY_FROM_START)
 		add(GuideProgrammeChoice.TUNE_TO_CHANNEL)
 	}
+	// A "No program data" cell has no programme behind it: nothing to record, no page to open
+	if (!hasProgramme) return@buildList
 	if (canManage && !ended) {
 		add(if (timerId != null) GuideProgrammeChoice.CANCEL_RECORDING else GuideProgrammeChoice.RECORD)
 		if (isSeries || seriesTimerId != null) {
@@ -171,6 +174,8 @@ fun LiveTvGuideFragment.showProgramMenu() {
 /** [guideProgrammeChoices] for a guide programme as it is now. */
 fun LiveTvGuideFragment.guideChoicesFor(program: BaseItemDto, canManage: Boolean): List<GuideProgrammeChoice> {
 	val catchUp by inject<CatchUpRepository>()
+	// The "No program data" cells are folders
+	val hasProgramme = program.type != org.jellyfin.sdk.model.api.BaseItemKind.FOLDER
 	return guideProgrammeChoices(
 		start = program.startDate,
 		end = program.endDate,
@@ -179,8 +184,8 @@ fun LiveTvGuideFragment.guideChoicesFor(program: BaseItemDto, canManage: Boolean
 		timerId = program.timerId,
 		seriesTimerId = program.seriesTimerId,
 		isSeries = guideProgrammeHasEpisodes(program.isSeries, program.isMovie),
-		// A "No program data" filler (a folder) has nothing to replay
-		catchUpDays = if (program.type == org.jellyfin.sdk.model.api.BaseItemKind.FOLDER) null else catchUp.daysFor(program.channelId),
+		catchUpDays = if (hasProgramme) catchUp.daysFor(program.channelId) else null,
+		hasProgramme = hasProgramme,
 	)
 }
 

@@ -23,6 +23,8 @@ data class GuidePlace(
 	val atNow: Boolean,
 	val focusId: UUID?,
 	val lastPlayedAtLeave: UUID?,
+	/** When the programme with the focus begins, for one that hasn't begun (see [laterStart]); else null. */
+	val focusTime: LocalDateTime? = null,
 )
 
 /**
@@ -39,7 +41,8 @@ fun placeAtNow(leftTime: LocalDateTime, now: LocalDateTime): Boolean = !leftTime
 
 /** The horizontal scroll that puts [GuidePlace.leftTime] at the left edge of the page from [guideStart]. */
 fun placeScrollX(place: GuidePlace, guideStart: LocalDateTime, pxPerMinute: Int): Int {
-	if (place.atNow) return 0
+	// With a later programme to come back to, the rows stay as they were: it may be at the right edge
+	if (place.atNow && place.focusTime == null) return 0
 	val minutes = Duration.between(guideStart, place.leftTime).toMinutes()
 	return (minutes * pxPerMinute).coerceAtLeast(0).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 }
@@ -53,6 +56,16 @@ fun placeScrollX(place: GuidePlace, guideStart: LocalDateTime, pxPerMinute: Int)
 fun placeFocus(place: GuidePlace, lastPlayed: UUID?, channelIds: Collection<UUID>? = null): UUID? =
 	if (lastPlayed != null && lastPlayed != place.lastPlayedAtLeave && (channelIds == null || lastPlayed in channelIds)) lastPlayed
 	else place.focusId ?: lastPlayed
+
+/** When a programme that hasn't begun does; null for one on now or over, where the time to show is now. */
+fun laterStart(start: LocalDateTime?, now: LocalDateTime): LocalDateTime? = start?.takeIf { it.isAfter(now) }
+
+/**
+ * The time whose programme gets the focus in the row of [focusId]: the one that had it (back from a
+ * programme's page), else, also after a channel was played, what is on at [leftEdge].
+ */
+fun placeCellTime(place: GuidePlace, focusId: UUID?, lastPlayed: UUID?, leftEdge: LocalDateTime): LocalDateTime =
+	place.focusTime?.takeIf { focusId == place.focusId && lastPlayed == place.lastPlayedAtLeave && it.isAfter(leftEdge) } ?: leftEdge
 
 /**
  * The first channel of the page to show: the page left, when it has the channel to focus (or that

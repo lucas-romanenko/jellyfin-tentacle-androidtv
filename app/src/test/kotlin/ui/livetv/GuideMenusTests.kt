@@ -25,7 +25,13 @@ class GuideMenusTests : FunSpec({
 		seriesTimerId: String? = null,
 		isSeries: Boolean = false,
 		catchUpDays: Int? = null,
-	) = guideProgrammeChoices(start, end, now, canManage, timerId, seriesTimerId, isSeries, catchUpDays)
+		hasProgramme: Boolean = true,
+	) = guideProgrammeChoices(start, end, now, canManage, timerId, seriesTimerId, isSeries, catchUpDays, hasProgramme)
+
+	test("no guide data: only what works without a programme") {
+		choices(hasProgramme = false, isSeries = true) shouldBe listOf(WATCH_NOW)
+		choices(start = now.plusHours(1), end = now.plusHours(2), hasProgramme = false, isSeries = true) shouldBe listOf(TUNE_TO_CHANNEL)
+	}
 
 	test("on now on a channel that replays: Watch live, then Start from beginning; Replay earlier before Details") {
 		val c = choices(catchUpDays = 3)

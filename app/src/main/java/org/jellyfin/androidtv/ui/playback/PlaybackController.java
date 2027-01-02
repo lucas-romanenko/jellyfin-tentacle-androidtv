@@ -1634,12 +1634,19 @@ public class PlaybackController implements PlaybackControllerNotifiable {
         }
     }
 
+    /** A live channel straight from the tuner has nothing to skip to: seeking there opens the channel again. */
+    private boolean nothingToSkipTo() {
+        return isLiveTv && hasInitializedVideoManager() && !mVideoManager.isSeekable();
+    }
+
     public void fastForward() {
+        if (nothingToSkipTo()) return;
         UserSettingPreferences prefs = KoinJavaComponent.<UserSettingPreferences>get(UserSettingPreferences.class);
         skip(prefs.get(UserSettingPreferences.Companion.getSkipForwardLength()));
     }
 
     public void rewind() {
+        if (nothingToSkipTo()) return;
         UserSettingPreferences prefs = KoinJavaComponent.<UserSettingPreferences>get(UserSettingPreferences.class);
         skip(-prefs.get(UserSettingPreferences.Companion.getSkipBackLength()));
     }

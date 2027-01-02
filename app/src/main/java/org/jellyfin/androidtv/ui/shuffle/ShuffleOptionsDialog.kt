@@ -46,11 +46,11 @@ import kotlinx.coroutines.withContext
 import org.jellyfin.androidtv.R
 import org.jellyfin.androidtv.data.model.AggregatedLibrary
 import org.jellyfin.androidtv.ui.base.Icon
+import org.jellyfin.androidtv.ui.browsing.v2.genresRequest
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.extensions.genresApi
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.CollectionType
-import org.jellyfin.sdk.model.api.ItemSortBy
 import timber.log.Timber
 import java.util.UUID
 
@@ -96,9 +96,8 @@ fun ShuffleOptionsDialog(
 			loadingGenres = true
 			try {
 				val response = withContext(Dispatchers.IO) {
-					api.genresApi.getGenres(
-						sortBy = setOf(ItemSortBy.SORT_NAME),
-					)
+					// Only genres a shuffle can find something in, not the TV guide's
+					api.genresApi.getGenres(genresRequest(null, shuffleItemTypes(shuffleContentType, null)))
 				}
 				genres = response.content.items
 			} catch (e: Exception) {

@@ -12,10 +12,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jellyfin.androidtv.constant.Extras
-import org.jellyfin.androidtv.data.repository.ItemRepository
 import org.jellyfin.androidtv.data.repository.MultiServerRepository
 import org.jellyfin.androidtv.preference.UserPreferences
 import org.jellyfin.androidtv.ui.browsing.genre.JellyfinGenreItem
+import org.jellyfin.androidtv.ui.playback.rethrowIfCancelled
 import org.jellyfin.androidtv.util.sdk.ApiClientFactory
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.extensions.genresApi
@@ -27,6 +27,8 @@ import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.CollectionType
 import org.jellyfin.sdk.model.api.ImageType
 import org.jellyfin.sdk.model.api.ItemSortBy
+import org.jellyfin.sdk.model.api.request.GetGenresRequest
+import org.jellyfin.sdk.model.api.request.GetItemsRequest
 import timber.log.Timber
 import java.util.UUID
 
@@ -37,6 +39,37 @@ enum class GenreSortOption(val label: String) {
 	LEAST_ITEMS("Least Items"),
 	RANDOM("Random"),
 }
+
+/**
+ * The genres of the films and shows (or albums) this page is about. Without the types Jellyfin also
+ * answers with the genres of the TV guide, slowly, and each of those was then counted for nothing.
+ * The page uses only the names and ids.
+ */
+internal fun genresRequest(parentId: UUID?, types: Set<BaseItemKind>) = GetGenresRequest(
+	parentId = parentId,
+	includeItemTypes = types,
+	sortBy = setOf(ItemSortBy.SORT_NAME),
+	enableImages = false,
+	enableTotalRecordCount = false,
+)
+
+/** One random title of the genre, for the tile's picture, and how many titles the genre has. */
+internal fun genreTileRequest(parentId: UUID?, genre: String, types: Set<BaseItemKind>) = GetItemsRequest(
+	parentId = parentId,
+	genres = setOf(genre),
+	includeItemTypes = types,
+	recursive = true,
+	sortBy = setOf(ItemSortBy.RANDOM),
+	limit = 1,
+	enableUserData = false,
+	enableTotalRecordCount = true,
+)
+
+/** The same for the picture alone: its total leaves out titles without a backdrop, so it isn't the count. */
+internal fun GetItemsRequest.withBackdropOnly() = copy(
+	imageTypes = setOf(ImageType.BACKDROP),
+	enableTotalRecordCount = false,
+)
 
 data class GenresGridUiState(
 	val isLoading: Boolean = true,
@@ -156,6 +189,7 @@ class GenresGridViewModel(
 							serverNames[it.id] = session.server.name
 						}
 				} catch (e: Exception) {
+					e.rethrowIfCancelled() // the page was left
 					Timber.e(e, "Failed to load libraries from server ${session.server.name}")
 				}
 			}
@@ -168,7 +202,7 @@ class GenresGridViewModel(
 					async(Dispatchers.IO) {
 						try {
 							val genresResponse = session.apiClient.genresApi.getGenres(
-								sortBy = setOf(ItemSortBy.SORT_NAME),
+								genresRequest(null, relevantItemTypes()),
 							).content
 							genresResponse.items.map { genre ->
 								async(Dispatchers.IO) {
@@ -176,6 +210,7 @@ class GenresGridViewModel(
 								}
 							}.awaitAll().filterNotNull()
 						} catch (e: Exception) {
+							e.rethrowIfCancelled() // the page was left
 							Timber.e(e, "Failed to load genres from server ${session.server.name}")
 							emptyList()
 						}
@@ -197,6 +232,7 @@ class GenresGridViewModel(
 			allGenres.addAll(mergedGenres)
 			applySortAndFilter()
 		} catch (e: Exception) {
+			e.rethrowIfCancelled() // the page was left
 			Timber.e(e, "Failed to load multi-server genres")
 			_uiState.value = _uiState.value.copy(isLoading = false)
 		}
@@ -211,6 +247,7 @@ class GenresGridViewModel(
 				.filter { it.collectionType in relevantCollectionTypes() }
 			_uiState.value = _uiState.value.copy(libraries = libraries)
 		} catch (e: Exception) {
+			e.rethrowIfCancelled() // the page was left
 			Timber.e(e, "Failed to load user libraries")
 		}
 	}
@@ -222,8 +259,7 @@ class GenresGridViewModel(
 			val selectedLibraryId = _uiState.value.selectedLibraryId
 			val genresResponse = withContext(Dispatchers.IO) {
 				api.genresApi.getGenres(
-					parentId = selectedLibraryId,
-					sortBy = setOf(ItemSortBy.SORT_NAME),
+					genresRequest(selectedLibraryId, relevantItemTypes()),
 				).content
 			}
 
@@ -240,6 +276,7 @@ class GenresGridViewModel(
 			allGenres.addAll(genreItems)
 			applySortAndFilter()
 		} catch (e: Exception) {
+			e.rethrowIfCancelled() // the page was left
 			Timber.e(e, "Failed to load genres")
 			_uiState.value = _uiState.value.copy(isLoading = false)
 		}
@@ -252,32 +289,16 @@ class GenresGridViewModel(
 	): JellyfinGenreItem? {
 		return try {
 			val selectedLibraryId = _uiState.value.selectedLibraryId
-			val itemsResponse = client.itemsApi.getItems(
-				parentId = selectedLibraryId,
-				genres = setOf(genre.name.orEmpty()),
-				includeItemTypes = relevantItemTypes(),
-				recursive = true,
-				sortBy = setOf(ItemSortBy.RANDOM),
-				limit = 1,
-				imageTypes = setOf(ImageType.BACKDROP),
-				enableTotalRecordCount = true,
-				fields = ItemRepository.itemFields,
-			).content
-
-			// The query above only returns items WITH a backdrop (it picks the tile's picture), so
-			// its total left out every title without backdrop art — Action showed 3593 on the tile
-			// and 3654 in the grid. Count with the same filters minus the image requirement.
-			val itemCount = client.itemsApi.getItems(
-				parentId = selectedLibraryId,
-				genres = setOf(genre.name.orEmpty()),
-				includeItemTypes = relevantItemTypes(),
-				recursive = true,
-				limit = 0,
-				enableTotalRecordCount = true,
-			).content.totalRecordCount ?: 0
+			val request = genreTileRequest(selectedLibraryId, genre.name.orEmpty(), relevantItemTypes())
+			val response = client.itemsApi.getItems(request).content
+			val itemCount = response.totalRecordCount
 			if (itemCount == 0) return null
 
-			val backdropUrl = itemsResponse.items.firstOrNull()?.let { item ->
+			// Nearly every title has a backdrop; only when this one doesn't, ask for one that does.
+			val pictured = response.items.firstOrNull()?.takeIf { !it.backdropImageTags.isNullOrEmpty() }
+				?: client.itemsApi.getItems(request.withBackdropOnly()).content.items.firstOrNull()
+
+			val backdropUrl = pictured?.let { item ->
 				if (!item.backdropImageTags.isNullOrEmpty()) {
 					client.imageApi.getItemImageUrl(
 						itemId = item.id,
@@ -298,6 +319,7 @@ class GenresGridViewModel(
 				serverId = serverId,
 			)
 		} catch (e: Exception) {
+			e.rethrowIfCancelled() // the page was left
 			Timber.w(e, "Failed to get info for genre ${genre.name}")
 			null
 		}

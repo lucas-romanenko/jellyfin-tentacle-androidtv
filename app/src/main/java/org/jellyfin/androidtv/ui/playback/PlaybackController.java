@@ -115,6 +115,8 @@ public class PlaybackController implements PlaybackControllerNotifiable {
     private Handler mHandler;
 
     private long mStartPosition = 0;
+    /** The player was given mStartPosition with the stream (StartPosition.kt) */
+    private boolean openedAtStartPosition = false;
 
     // tmp position used when seeking
     private long mSeekPosition = -1;
@@ -1162,8 +1164,11 @@ public class PlaybackController implements PlaybackControllerNotifiable {
                     Timber.d("PlaybackController: Using server-specific API for subtitles: %s user: %s", mCurrentOptions.getServerId(), currentUserId);
                 }
             }
-            // From its start, or (Watch live) at the live end the player picks by default
-            mVideoManager.setMediaStreamInfo(subtitleApi, response, growingRecording && !growingStartAtLive);
+            // A recording still recording: from its start, or (Watch live) at the live end the player picks by default
+            boolean watchingTogether = syncPlayManager.getValue().getState().getValue().getGroupInfo() != null;
+            long openAt = StartPositionKt.openStreamAt(position, isLiveTv, growingRecording, watchingTogether);
+            openedAtStartPosition = openAt > 0;
+            mVideoManager.setMediaStreamInfo(subtitleApi, response, growingRecording && !growingStartAtLive ? 1 : openAt);
         }
         if (isLiveTv) startLiveStallWatch();
         TentacleSubtitlesPlayer.onTentacleSubtitlesStart(this, item);
@@ -2078,6 +2083,8 @@ public class PlaybackController implements PlaybackControllerNotifiable {
             mPlaybackState = PlaybackState.PLAYING;
             interactionTracker.notifyStart(getCurrentlyPlayingItem());
             mCurrentTranscodeStartTime = mCurrentStreamInfo.getPlayMethod() == PlayMethod.TRANSCODE ? Instant.now().toEpochMilli() : 0;
+            // The first report carries the resume point: 0:00 here would replace it on the server until the next one
+            if (!isLiveTv) refreshCurrentPosition();
             startReportLoop();
         }
 
@@ -2283,7 +2290,14 @@ public class PlaybackController implements PlaybackControllerNotifiable {
                     growingStartAtLive = false;
                     if (growingRecording) growingSeekToLive();
                 } else if (mStartPosition > 0) {
-                    initialSeek(mStartPosition);
+                    boolean arrived = openedAtStartPosition && StartPositionKt.startedAt(mVideoManager.getCurrentPosition(), mStartPosition);
+                    openedAtStartPosition = false;
+                    if (arrived) {
+                        finishedInitialSeek = true;
+                        stopSpinner();
+                    } else {
+                        initialSeek(mStartPosition);
+                    }
                     mStartPosition = 0;
                 } else if (!growingGoLivePending && growingSeekPendingMs <= 0) {
                     finishedInitialSeek = true;

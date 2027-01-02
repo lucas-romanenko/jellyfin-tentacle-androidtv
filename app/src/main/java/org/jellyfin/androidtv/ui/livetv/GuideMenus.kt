@@ -233,6 +233,7 @@ private fun LiveTvGuideFragment.confirmCancelFromGuide(cell: ProgramGridCell, pr
 		message = getString(cancelRecordingQuestion(program.startDate, LocalDateTime.now())),
 		confirmLabel = getString(R.string.lbl_cancel_recording),
 		cancelLabel = getString(R.string.lbl_keep_it),
+		danger = true,
 	) {
 		val api by inject<ApiClient>()
 		lifecycleScope.launch {
@@ -255,6 +256,7 @@ private fun LiveTvGuideFragment.confirmCancelSeriesFromGuide(cell: ProgramGridCe
 		message = getString(R.string.msg_cancel_entire_series),
 		confirmLabel = getString(R.string.lbl_cancel_series),
 		cancelLabel = getString(R.string.lbl_keep_it),
+		danger = true,
 	) {
 		val api by inject<ApiClient>()
 		lifecycleScope.launch {

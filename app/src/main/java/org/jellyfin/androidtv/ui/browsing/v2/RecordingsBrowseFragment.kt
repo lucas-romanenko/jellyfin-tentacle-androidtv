@@ -721,6 +721,7 @@ class RecordingsBrowseFragment : Fragment() {
 			detail = getString(R.string.msg_delete_recording, label),
 			confirmLabel = getString(R.string.lbl_delete),
 			cancelLabel = getString(R.string.lbl_cancel),
+			danger = true,
 		) {
 			val appContext = context.applicationContext
 			viewModel.delete(item) { ok ->
@@ -830,6 +831,7 @@ class RecordingsBrowseFragment : Fragment() {
 					message = getString(message),
 					confirmLabel = getString(R.string.lbl_cancel_recording),
 					cancelLabel = getString(R.string.lbl_keep_it),
+					danger = true,
 					onConfirm = onYes,
 				)
 			},
@@ -843,6 +845,7 @@ class RecordingsBrowseFragment : Fragment() {
 			message = getString(R.string.msg_cancel_entire_series),
 			confirmLabel = getString(R.string.lbl_cancel_series),
 			cancelLabel = getString(R.string.lbl_keep_it),
+			danger = true,
 		) { scheduleViewModel.cancel(null, entry.seriesTimerId, ::cancelled) }
 	}
 

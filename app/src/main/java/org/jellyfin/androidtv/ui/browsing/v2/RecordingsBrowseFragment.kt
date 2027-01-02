@@ -203,6 +203,12 @@ class RecordingsBrowseFragment : Fragment() {
 			val requester = viewModel.lastCard?.let { recordedCardFocus[it] }
 			requester != null && runCatching { requester.requestFocus(FocusDirection.Enter) }.getOrDefault(false)
 		}
+		// The same for the rows of Scheduled and the cards of Series
+		val placeFocus = remember { RecordingsTab.entries.associateWith { HashMap<String, FocusRequester>() } }
+		val focusLastPlace: () -> Boolean = {
+			val requester = viewModel.lastPlace[tab]?.let { placeFocus.getValue(tab)[it.id] }
+			requester != null && runCatching { requester.requestFocus(FocusDirection.Enter) }.getOrDefault(false)
+		}
 
 		val loading = when (tab) {
 			RecordingsTab.RECORDED -> uiState.isLoading
@@ -236,7 +242,7 @@ class RecordingsBrowseFragment : Fragment() {
 					.onFocusChanged { chipHasFocus = it.hasFocus }
 					.onPreviewKeyEvent { event ->
 						event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown &&
-							tab == RecordingsTab.RECORDED && uiState.openShow == null && focusLastRecordedCard()
+							(if (tab == RecordingsTab.RECORDED) uiState.openShow == null && focusLastRecordedCard() else focusLastPlace())
 					},
 			)
 
@@ -262,7 +268,7 @@ class RecordingsBrowseFragment : Fragment() {
 						val openShow = uiState.openShow?.let { title -> uiState.groups.shows.firstOrNull { it.title == title } }
 						if (openShow != null) {
 							BackHandler { viewModel.openShow(null) }
-							ShowPage(show = openShow, uiState = uiState, format = format, firstFocus = contentFocus, onMenu = openRecordingMenu)
+							ShowPage(show = openShow, uiState = uiState, format = format, firstFocus = contentFocus, hasFocus = { contentHasFocus }, onMenu = openRecordingMenu)
 						} else {
 							RecordedRows(
 								uiState = uiState,
@@ -270,6 +276,7 @@ class RecordingsBrowseFragment : Fragment() {
 								listState = recordedList,
 								firstFocus = contentFocus,
 								cardFocus = recordedCardFocus,
+								hasFocus = { contentHasFocus },
 								onCardFocused = { card, index ->
 									viewModel.lastCard = card
 									viewModel.lastCardIndex = index
@@ -288,10 +295,14 @@ class RecordingsBrowseFragment : Fragment() {
 						days = scheduleState.days,
 						listState = scheduledList,
 						firstFocus = contentFocus,
+						rowFocus = placeFocus.getValue(RecordingsTab.SCHEDULED),
+						place = viewModel.lastPlace[RecordingsTab.SCHEDULED],
+						onPlace = { viewModel.lastPlace[RecordingsTab.SCHEDULED] = it },
+						hasFocus = { contentHasFocus },
 						onOpen = { launchItem(it.item) },
 						onMenu = { scheduleSheet = it },
 					)
-					RecordingsTab.SERIES -> SeriesRows(timers = seriesState.seriesTimers, firstFocus = contentFocus)
+					RecordingsTab.SERIES -> SeriesRows(timers = seriesState.seriesTimers, firstFocus = contentFocus, cardFocus = placeFocus.getValue(RecordingsTab.SERIES))
 				}
 			}
 		}
@@ -407,6 +418,7 @@ class RecordingsBrowseFragment : Fragment() {
 		listState: LazyListState,
 		firstFocus: FocusRequester,
 		cardFocus: HashMap<String, FocusRequester>,
+		hasFocus: () -> Boolean,
 		onCardFocused: (String, Int) -> Unit,
 		returnToShow: String?,
 		onShowFocusReturned: () -> Unit,
@@ -431,6 +443,17 @@ class RecordingsBrowseFragment : Fragment() {
 		LaunchedEffect(Unit) {
 			if (openOnRow > 0 && listState.layoutInfo.visibleItemsInfo.none { it.index == openOnRow }) listState.scrollToItem(openOnRow)
 		}
+		FocusNextWhenGone(
+			ids = cards.flatMap { it.second },
+			focused = { viewModel.lastCard },
+			hasFocus = hasFocus,
+			next = { recordingCardToFocus(cards, viewModel.lastCard, viewModel.lastCardIndex) },
+			requester = { cardFocus[it] },
+			show = { card ->
+				val row = cards.indexOfFirst { card in it.second }
+				if (row >= 0 && listState.layoutInfo.visibleItemsInfo.none { it.index == row }) listState.scrollToItem(row)
+			},
+		)
 
 		LazyColumn(
 			state = listState,
@@ -531,11 +554,22 @@ class RecordingsBrowseFragment : Fragment() {
 		uiState: RecordingsBrowseUiState,
 		format: RecordingFormat,
 		firstFocus: FocusRequester,
+		hasFocus: () -> Boolean,
 		onMenu: (BaseItemDto) -> Unit,
 	) {
 		// The recording the person left, else the newest
 		val openOn = remember(show.title) { show.items.indexOfFirst { it.id == viewModel.lastShowItem }.coerceAtLeast(0) }
 		val openOnId = remember(show.title) { show.items[openOn].id }
+		val cardFocus = remember(show.title) { HashMap<String, FocusRequester>() }
+		val place = remember(show.title) { mutableStateOf<RecordingsPlace?>(null) }
+		val ids = show.items.map { it.id.toString() }
+		FocusNextWhenGone(
+			ids = ids,
+			focused = { place.value?.id },
+			hasFocus = hasFocus,
+			next = { placeToFocus(ids, place.value) },
+			requester = { cardFocus[it] },
+		)
 		Column(modifier = Modifier.fillMaxWidth()) {
 			RowTitle(show.title + " · " + pluralStringResource(R.plurals.lbl_show_recordings, show.items.size, show.items.size))
 			LazyVerticalGrid(
@@ -556,9 +590,12 @@ class RecordingsBrowseFragment : Fragment() {
 						onMenu = { onMenu(item) },
 						onFocused = {
 							viewModel.lastShowItem = item.id
+							place.value = RecordingsPlace(item.id.toString(), show.items.indexOf(item))
 							viewModel.setFocused(RecordingFocus.Recording(item, now))
 						},
-						modifier = if (item.id == openOnId) Modifier.focusRequester(firstFocus) else Modifier,
+						modifier = Modifier
+							.focusRequester(cardFocus.getOrPut(item.id.toString()) { FocusRequester() })
+							.then(if (item.id == openOnId) Modifier.focusRequester(firstFocus) else Modifier),
 					)
 				}
 			}
@@ -865,9 +902,12 @@ class RecordingsBrowseFragment : Fragment() {
 	}
 
 	@Composable
-	private fun SeriesRows(timers: List<SeriesTimerInfoDto>, firstFocus: FocusRequester) {
+	private fun SeriesRows(timers: List<SeriesTimerInfoDto>, firstFocus: FocusRequester, cardFocus: HashMap<String, FocusRequester>) {
 		// Timers without an id (none expected) are kept, keyed by position.
 		val distinct = remember(timers) { timers.distinctBy { it.id ?: it } }
+		val ids = distinct.mapIndexed { index, timer -> timer.id ?: "timer-index-$index" }
+		// Opens on the one the person left (Back from its page), as Recorded does
+		val openOn = remember { placeToFocus(ids, viewModel.lastPlace[RecordingsTab.SERIES]) }
 		LazyColumn(
 			modifier = Modifier.fillMaxSize(),
 			contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
@@ -879,12 +919,13 @@ class RecordingsBrowseFragment : Fragment() {
 			item(key = "series") {
 				RowTitle(stringResource(R.string.lbl_series_recordings))
 				LazyRow(
+					state = rememberLazyListState(ids.indexOf(openOn).coerceAtLeast(0)),
 					horizontalArrangement = Arrangement.spacedBy(13.dp),
 					contentPadding = PaddingValues(horizontal = 60.dp),
 				) {
 					items(
 						count = distinct.size,
-						key = { index -> distinct[index].id ?: "timer-index-$index" },
+						key = { index -> ids[index] },
 						contentType = { "seriesTimerCard" },
 					) { index ->
 						val timer = distinct[index]
@@ -893,10 +934,15 @@ class RecordingsBrowseFragment : Fragment() {
 							height = CARD_HEIGHT,
 							onClick = { launchSeriesTimer(timer) },
 							onMenu = null,
-							onFocused = { seriesViewModel.setFocusedTimer(timer) },
+							onFocused = {
+								viewModel.lastPlace[RecordingsTab.SERIES] = RecordingsPlace(ids[index], index)
+								seriesViewModel.setFocusedTimer(timer)
+							},
 							title = timer.name.orEmpty(),
 							subtitle = seriesTimerLine(timer),
-							modifier = if (index == 0) Modifier.focusRequester(firstFocus) else Modifier,
+							modifier = Modifier
+								.focusRequester(cardFocus.getOrPut(ids[index]) { FocusRequester() })
+								.then(if (ids[index] == openOn) Modifier.focusRequester(firstFocus) else Modifier),
 						) {
 							PlaceholderArt(R.drawable.ic_record_series)
 						}

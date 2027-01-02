@@ -86,6 +86,9 @@ class RecordingsBrowseViewModel(
 	var lastCardIndex = 0
 	var lastShowItem: UUID? = null
 
+	/** Scheduled and Series: the row or card last focused in each. */
+	val lastPlace = HashMap<RecordingsTab, RecordingsPlace>()
+
 	/** Opens the screen, or comes back to it from a recording's page or the player: read anew, a show's page stays open. */
 	fun initialize() {
 		_uiState.update { it.copy(isLoading = true) }

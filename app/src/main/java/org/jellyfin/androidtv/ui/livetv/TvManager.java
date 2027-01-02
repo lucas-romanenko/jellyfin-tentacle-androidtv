@@ -57,7 +57,9 @@ public class TvManager {
 
     public static void setLastLiveTvChannel(UUID id) {
         SystemPreferences systemPreferences = KoinJavaComponent.<SystemPreferences>get(SystemPreferences.class);
-        systemPreferences.set(SystemPreferences.Companion.getLiveTvPrevChannel(), systemPreferences.get(SystemPreferences.Companion.getLiveTvLastChannel()));
+        // Opened again (a retry after an error): the channel before it stays the previous one
+        String last = systemPreferences.get(SystemPreferences.Companion.getLiveTvLastChannel());
+        if (!id.toString().equals(last)) systemPreferences.set(SystemPreferences.Companion.getLiveTvPrevChannel(), last);
         systemPreferences.set(SystemPreferences.Companion.getLiveTvLastChannel(), id.toString());
         updateLastPlayedDate(id);
         // The player's recent channels know it before the server has the start report

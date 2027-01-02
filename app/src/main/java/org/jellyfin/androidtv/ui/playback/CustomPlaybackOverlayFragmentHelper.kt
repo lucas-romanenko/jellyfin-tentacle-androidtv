@@ -22,7 +22,9 @@ import org.jellyfin.sdk.model.api.MediaSegmentType
 import org.koin.android.ext.android.inject
 import timber.log.Timber
 import java.time.Instant
+import java.time.LocalDateTime
 import java.util.UUID
+import java.util.function.Consumer
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -93,6 +95,7 @@ fun CustomPlaybackOverlayFragment.playChannel(id: UUID) {
 				reportingHelper.whenStopReported(this@playChannel) {
 					if (controller?.switchingToChannel != id) return@whenStopReported
 					controller.switchingToChannel = null
+					controller.resetPlayerErrors()
 					controller.setItems(listOf(channel))
 					controller.play(0)
 				}
@@ -140,8 +143,6 @@ fun CustomPlaybackOverlayFragment.cancelTimer(id: String) {
 					getString(R.string.msg_unable_to_cancel),
 					Toast.LENGTH_LONG
 				).show()
-
-				closePlayer()
 			},
 		)
 	}
@@ -174,10 +175,25 @@ fun CustomPlaybackOverlayFragment.cancelSeriesTimer(id: String) {
 					getString(R.string.msg_unable_to_cancel),
 					Toast.LENGTH_LONG
 				).show()
-
-				closePlayer()
 			},
 		)
+	}
+}
+
+/** Reads what is on [channelId] now and hands it to [action]; says so when there is nothing to record. */
+fun CustomPlaybackOverlayFragment.withProgramOnNow(channelId: UUID, action: Consumer<BaseItemDto>) {
+	val api by inject<ApiClient>()
+
+	lifecycleScope.launch {
+		val program = runCatching {
+			withContext(Dispatchers.IO) { api.liveTvApi.getChannel(channelId).content }
+		}.onFailure { error ->
+			error.rethrowIfCancelled()
+			Timber.w(error, "Unable to read what is on now")
+		}.getOrNull()?.let { channel -> programToRecord(channel, LocalDateTime.now()) }
+
+		if (program != null) action.accept(program)
+		else Toast.makeText(requireContext(), getString(R.string.msg_unable_to_create_recording), Toast.LENGTH_LONG).show()
 	}
 }
 

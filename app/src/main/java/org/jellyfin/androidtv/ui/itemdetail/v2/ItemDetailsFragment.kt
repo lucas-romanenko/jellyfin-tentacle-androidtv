@@ -1310,6 +1310,13 @@ class ItemDetailsFragment : Fragment() {
 		var showEpisodePicker by remember { mutableStateOf(false) }
 		var showFixMatch by remember { mutableStateOf(false) }
 
+		// The position can come in a moment after the page is back from the player: Resume appears, and
+		// the button that had the focus (Play) now says Restart. The focus goes to Resume, unless it left.
+		var onPlay by remember { mutableStateOf(false) }
+		LaunchedEffect(hasPlaybackPosition) {
+			if (hasPlaybackPosition && onPlay) runCatching { playButtonFocusRequester.requestFocus() }
+		}
+
 		Row(
 			modifier = Modifier.fillMaxWidth(),
 			horizontalArrangement = Arrangement.Center,
@@ -1337,7 +1344,8 @@ class ItemDetailsFragment : Fragment() {
 						else
 							ImageVector.vectorResource(R.drawable.ic_play),
 						onClick = { handlePlay(item, uiState) },
-						modifier = if (!hasPlaybackPosition) Modifier.focusRequester(playButtonFocusRequester) else Modifier,
+						modifier = (if (!hasPlaybackPosition) Modifier.focusRequester(playButtonFocusRequester) else Modifier)
+							.onFocusChanged { onPlay = it.hasFocus },
 					)
 				}
 

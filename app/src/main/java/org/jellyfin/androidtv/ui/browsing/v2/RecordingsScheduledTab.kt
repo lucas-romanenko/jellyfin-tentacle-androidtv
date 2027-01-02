@@ -19,13 +19,16 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.res.stringResource
@@ -56,13 +59,42 @@ fun ScheduledAgenda(
 	days: List<ScheduleDay>,
 	listState: LazyListState,
 	firstFocus: FocusRequester,
+	rowFocus: HashMap<String, FocusRequester>,
+	place: RecordingsPlace?,
+	onPlace: (RecordingsPlace) -> Unit,
+	hasFocus: () -> Boolean,
 	onOpen: (ScheduleEntry) -> Unit,
 	onMenu: (ScheduleEntry) -> Unit,
 	modifier: Modifier = Modifier,
 ) {
 	val format = rememberRecordingFormat()
 	val now = remember(days) { LocalDateTime.now() }
-	val first = days.firstOrNull()?.entries?.firstOrNull()
+	val ids = days.flatMap { day -> day.entries.map { it.rowId } }
+	// Opens on the booking the person left (Back from its page), else on the first one
+	val openOn = remember { placeToFocus(ids, place) }
+	val last = remember { mutableStateOf(place) }
+	val show: suspend (String) -> Unit = { id ->
+		// A day is its header and its rows
+		var at = 0
+		for (day in days) {
+			val row = day.entries.indexOfFirst { it.rowId == id }
+			if (row >= 0) {
+				at += 1 + row
+				if (listState.layoutInfo.visibleItemsInfo.none { it.index == at }) listState.scrollToItem((at - 1).coerceAtLeast(0))
+				break
+			}
+			at += 1 + day.entries.size
+		}
+	}
+	LaunchedEffect(Unit) { if (openOn != null && openOn != ids.firstOrNull()) show(openOn) }
+	FocusNextWhenGone(
+		ids = ids,
+		focused = { last.value?.id },
+		hasFocus = hasFocus,
+		next = { placeToFocus(ids, last.value) },
+		requester = { rowFocus[it] },
+		show = show,
+	)
 
 	LazyColumn(
 		state = listState,
@@ -90,19 +122,29 @@ fun ScheduledAgenda(
 					modifier = Modifier.padding(start = 4.dp, top = 13.dp, bottom = 6.dp),
 				)
 			}
-			items(day.entries, key = { "timer:" + (it.timerId ?: it.item.id) }, contentType = { "scheduleRow" }) { entry ->
+			items(day.entries, key = { it.rowId }, contentType = { "scheduleRow" }) { entry ->
 				ScheduleRow(
 					entry = entry,
 					now = now,
 					format = format,
 					onClick = { onOpen(entry) },
 					onMenu = { onMenu(entry) },
-					modifier = if (entry === first) Modifier.focusRequester(firstFocus) else Modifier,
+					modifier = Modifier
+						.focusRequester(rowFocus.getOrPut(entry.rowId) { FocusRequester() })
+						.then(if (entry.rowId == openOn) Modifier.focusRequester(firstFocus) else Modifier)
+						.onFocusChanged {
+							if (it.isFocused) RecordingsPlace(entry.rowId, ids.indexOf(entry.rowId)).let { at ->
+								last.value = at
+								onPlace(at)
+							}
+						},
 				)
 			}
 		}
 	}
 }
+
+private val ScheduleEntry.rowId: String get() = "timer:" + (timerId ?: item.id)
 
 /** "● 7:00 PM – 9:45 PM   Maple Leafs at Bruins   Sportsnet ON   Recording now" */
 @Composable
